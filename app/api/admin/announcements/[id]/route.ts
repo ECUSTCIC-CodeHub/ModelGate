@@ -13,6 +13,7 @@ const updateSchema = z.object({
   content: z.string().min(1).max(10000).optional(),
   pinned: z.boolean().optional(),
   notify_email: z.boolean().optional(),
+  public_visible: z.boolean().optional(),
 });
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -51,6 +52,10 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     sets.push("pinned = ?");
     params.push(parsed.data.pinned ? 1 : 0);
   }
+  if (parsed.data.public_visible !== undefined) {
+    sets.push("public_visible = ?");
+    params.push(parsed.data.public_visible ? 1 : 0);
+  }
   if (sets.length === 0) return jsonError("没有需要更新的字段", 400);
 
   params.push(id);
@@ -61,8 +66,9 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     title: string;
     content: string;
     pinned: number;
+    public_visible: number;
     created_at: string;
-  }>("SELECT id, title, content, pinned, created_at FROM announcements WHERE id = ?", [id]))!;
+  }>("SELECT id, title, content, pinned, public_visible, created_at FROM announcements WHERE id = ?", [id]))!;
 
   const emailTriggered = parsed.data.notify_email === true
     && (parsed.data.title !== undefined || parsed.data.content !== undefined);

@@ -50,6 +50,7 @@ export type GatewaySettings = {
   public_base_url: string;
   announcement_content: string;
   announcement_display_count: number;
+  announcement_public_limit: number;
   access_guide_notice: string;
   webhook_secret: string;
   request_size_limit_enabled: number;
@@ -101,6 +102,14 @@ function positiveInt(value: string | null | undefined, fallback: number) {
   const num = Number(value);
   if (!Number.isFinite(num)) return fallback;
   return Math.max(1, Math.trunc(num));
+}
+
+// 公开公告源条数上限的唯一真源：读写两侧、以及拼 SQL LIMIT 的消费方都必须经过这里。
+// 下限不能省——SQLite 的 `LIMIT -1` 表示不限制，会退化成返回全表。
+export function clampPublicLimit(value: string | number | null | undefined): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 20;
+  return Math.min(100, Math.max(1, Math.trunc(num)));
 }
 
 function retentionDays(value: string | null | undefined): number {
@@ -156,6 +165,7 @@ const GATEWAY_KEYS = [
   ...OIDC_KEYS,
   "announcement_content",
   "announcement_display_count",
+  "announcement_public_limit",
   "access_guide_notice",
   "webhook_secret",
   "request_size_limit_enabled",
@@ -218,6 +228,7 @@ async function readGatewaySettingsFromDb(): Promise<GatewaySettings> {
     public_base_url: map.get("public_base_url") ?? "",
     announcement_content: map.get("announcement_content") ?? "",
     announcement_display_count: positiveInt(map.get("announcement_display_count"), 3),
+    announcement_public_limit: clampPublicLimit(map.get("announcement_public_limit")),
     access_guide_notice: map.get("access_guide_notice") ?? "",
     webhook_secret: map.get("webhook_secret") ?? "",
     // 上游未给该键加 seed 行，首次读取用代码默认值 true，直到管理员显式保存才落库
@@ -304,6 +315,7 @@ export async function setGatewaySettings(input: {
   public_base_url?: string;
   announcement_content?: string;
   announcement_display_count?: number;
+  announcement_public_limit?: number;
   access_guide_notice?: string;
   webhook_secret?: string;
   request_size_limit_enabled?: boolean;
@@ -360,6 +372,7 @@ export async function setGatewaySettings(input: {
   if (input.public_base_url !== undefined) values.public_base_url = input.public_base_url.trim().replace(/\/+$/, "");
   if (input.announcement_content !== undefined) values.announcement_content = input.announcement_content;
   if (input.announcement_display_count !== undefined) values.announcement_display_count = String(Math.max(1, Math.trunc(input.announcement_display_count)));
+  if (input.announcement_public_limit !== undefined) values.announcement_public_limit = String(clampPublicLimit(input.announcement_public_limit));
   if (input.access_guide_notice !== undefined) values.access_guide_notice = input.access_guide_notice;
   if (input.webhook_secret !== undefined) values.webhook_secret = input.webhook_secret.trim();
   if (input.request_size_limit_enabled !== undefined) values.request_size_limit_enabled = input.request_size_limit_enabled ? "1" : "0";

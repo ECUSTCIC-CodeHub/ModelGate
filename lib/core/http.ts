@@ -15,7 +15,7 @@ const TIMESTAMP_KEYS = new Set([
 
 // 存储为 UTC 裸字符串（'YYYY-MM-DD HH:MM:SS'），补成 ISO UTC 带 Z 输出；
 // 容忍 mysql2 dateStrings 返回的已是字符串、或上游已是 ISO 的输入。
-function toUtcIsoString(value: string): string {
+export function toUtcIsoString(value: string): string {
   const hasTz = /Z$|[+-]\d{2}:?\d{2}$/.test(value);
   if (hasTz) {
     const normalized = value.includes("T") ? value : value.replace(" ", "T");

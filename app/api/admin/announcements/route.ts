@@ -13,6 +13,7 @@ const createSchema = z.object({
   content: z.string().min(1).max(10000),
   pinned: z.boolean().optional(),
   notify_email: z.boolean().optional(),
+  public_visible: z.boolean().optional(),
 });
 
 export async function GET(request: Request) {
@@ -27,8 +28,9 @@ export async function GET(request: Request) {
     title: string;
     content: string;
     pinned: number;
+    public_visible: number;
     created_at: string;
-  }>("SELECT id, title, content, pinned, created_at FROM announcements ORDER BY pinned DESC, created_at DESC");
+  }>("SELECT id, title, content, pinned, public_visible, created_at FROM announcements ORDER BY pinned DESC, created_at DESC");
 
   return jsonOk({ message: "公告列表获取成功。", data: rows });
 }
@@ -47,8 +49,8 @@ export async function POST(request: Request) {
 
   const { title, content, pinned } = parsed.data;
   const result = await gatewayDb.execute(
-    "INSERT INTO announcements (title, content, pinned) VALUES (?, ?, ?)",
-    [title, content, pinned ? 1 : 0],
+    "INSERT INTO announcements (title, content, pinned, public_visible) VALUES (?, ?, ?, ?)",
+    [title, content, pinned ? 1 : 0, parsed.data.public_visible ? 1 : 0],
   );
 
   const row = (await gatewayDb.queryOne<{
@@ -56,8 +58,9 @@ export async function POST(request: Request) {
     title: string;
     content: string;
     pinned: number;
+    public_visible: number;
     created_at: string;
-  }>("SELECT id, title, content, pinned, created_at FROM announcements WHERE id = ?", [result.lastInsertRowid]))!;
+  }>("SELECT id, title, content, pinned, public_visible, created_at FROM announcements WHERE id = ?", [result.lastInsertRowid]))!;
 
   const emailTriggered = parsed.data.notify_email === true;
   if (emailTriggered) {

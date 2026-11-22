@@ -107,6 +107,7 @@ export type EditionSettingsInput = {
   public_base_url?: string;
   announcement_content?: string;
   announcement_display_count?: number;
+  announcement_public_limit?: number;
   access_guide_notice?: string;
   webhook_secret?: string;
   ua_restrictions?: string;
@@ -132,6 +133,7 @@ export function filterSettingsInputForEdition<T extends EditionSettingsInput>(in
   if (!modelGateFeatures.announcement) {
     delete next.announcement_content;
     delete next.announcement_display_count;
+    delete next.announcement_public_limit;
   }
   if (!modelGateFeatures.webhook) {
     delete next.webhook_secret;
@@ -156,6 +158,7 @@ export function maskSettingsForEdition<T extends {
   oidc_button_text: string;
   announcement_content: string;
   announcement_display_count: number;
+  announcement_public_limit: number;
   access_guide_notice: string;
   webhook_secret: string;
   ua_restrictions: string;
@@ -175,6 +178,7 @@ export function maskSettingsForEdition<T extends {
     oidc_button_text: modelGateFeatures.oidc ? settings.oidc_button_text : "OIDC 登录",
     announcement_content: modelGateFeatures.announcement ? settings.announcement_content : "",
     announcement_display_count: modelGateFeatures.announcement ? settings.announcement_display_count : 3,
+    announcement_public_limit: modelGateFeatures.announcement ? settings.announcement_public_limit : 20,
     access_guide_notice: modelGateFeatures.accessGuideNotice ? settings.access_guide_notice : "",
     webhook_secret: modelGateFeatures.webhook && settings.webhook_secret ? "••••••••" : "",
     ua_restrictions: modelGateFeatures.uaRestrictions ? settings.ua_restrictions : "",

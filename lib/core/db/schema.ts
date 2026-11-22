@@ -143,6 +143,7 @@ CREATE TABLE IF NOT EXISTS announcements (
   title TEXT NOT NULL,
   content TEXT NOT NULL,
   pinned INTEGER DEFAULT 0,
+  public_visible INTEGER DEFAULT 0,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_announcements_pinned_created ON announcements(pinned, created_at);

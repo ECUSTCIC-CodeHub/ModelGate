@@ -770,6 +770,7 @@ POST /api/ollama/sk-gw-xxxxx/v1/chat/completions
 | public_base_url | string | 对外服务域名（须为 `http(s)://` 绝对地址）；启用 OIDC 登录前必须配置，用于生成固定的 `redirect_uri` |
 | announcement_content | string | 系统公告内容（支持 Markdown，最长 5000 字符）；已弃用，公告内容现通过公告管理接口维护 |
 | announcement_display_count | number | 首页公告展示条数（1-20，默认 3） |
+| announcement_public_limit | number | 公开公告源 `/api/public/notices` 返回的条数上限（1-100，默认 20） |
 | access_guide_notice | string | 接入指南通知内容（支持 Markdown，最长 10000 字符） |
 | webhook_secret | string | Webhook 回调密钥（最长 200 字符） |
 | cors_enabled | boolean | 是否允许所有来源跨域访问网关 API（开启后 `/api/v1/*` 和 `/api/ollama/*` 返回 `Access-Control-Allow-Origin: *` 并响应 OPTIONS 预检） |
@@ -1097,6 +1098,53 @@ POST /api/ollama/sk-gw-xxxxx/v1/chat/completions
 | public_security_filing_number | string | 公安联网备案号，未配置时为空字符串 |
 | feedback_url | string | 问题反馈链接，未配置时为空字符串 |
 | runtime_features | object | 面向客户端的运行时功能开关子集（构建版本与管理员设置合并后的结果），供前端决定菜单入口是否展示 |
+
+---
+
+## 公开公告源
+
+### GET /api/public/notices
+
+面向外部站点同步系统公告的公开只读接口，**无需任何认证**。
+
+- 只返回管理员在公告管理中勾选「同步到公开公告源」的公告（`public_visible = 1`），未勾选的公告不对外可见。该勾选只控制是否进入**对外**公开源，不影响站内公告列表与首页展示的可见性。
+- 返回全量快照，按 `created_at` 倒序，条数上限由设置项 `announcement_public_limit` 控制（默认 20）。不提供增量参数，对端应整包替换。
+- 响应头固定附带 `Access-Control-Allow-Origin: *`，不受 `cors_enabled` 设置影响；`GET` 无自定义请求头即可跨域读取，属于简单请求，不触发预检。若脚本手工设置 `If-None-Match` 会触发预检，`OPTIONS` 已放行该请求头。
+- 响应头 `Cache-Control: public, max-age=300`，浏览器与 CDN 可直接缓存。
+- 支持 `ETag` / `If-None-Match`，内容未变时返回 `304` 且无响应体。
+- `url` 指向本网关的公告详情页 `${public_base_url}/notice/{id}`，该页面只对 `public_visible = 1` 的公告开放，其余返回 404。`public_base_url` **未配置时接口直接返回 503**，不输出指向占位域名或反代内网地址的死链。
+- 精简版返回 `404`（公告为完整版功能）。
+- 依赖 `announcements.public_visible` 列，由启动时的数据库初始化自动补齐（`ensureColumn`，默认 `0`），升级后无需手工迁移。
+
+**响应 (200):**
+```json
+{
+  "items": [
+    {
+      "id": "12",
+      "title": "AI 站开放内测",
+      "date": "2026-11-20",
+      "url": "https://your-domain.com/notice/12",
+      "summary": "可选的摘要"
+    }
+  ],
+  "updatedAt": "2026-11-20T10:00:00.000Z"
+}
+```
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| items | array | 公告列表，按发布时间倒序；无公开公告时为空数组 |
+| items[].id | string | 公告 ID 的字符串形式，稳定唯一，可用于合并去重 |
+| items[].title | string | 公告标题 |
+| items[].date | string | 公告发布日，格式 `YYYY-MM-DD`（UTC） |
+| items[].url | string | 公告详情页绝对地址 |
+| items[].summary | string | 正文折叠空白后截取的纯文本摘要；截断按码点进行（不会切断 emoji），总长不超过 120 个码点，超长以 `…` 结尾。摘要不做 Markdown 解析，可能残留 `#`、`**` 等标记 |
+| updatedAt | string | 已公开公告中最新的发布时间（ISO 8601 UTC）；无公开公告时为 `1970-01-01T00:00:00.000Z`。取消公开最新一条公告时该值会回退，**不要**用它做增量水位线，本接口是全量快照 |
+
+**响应 (304):** 无响应体，仅当请求带 `If-None-Match` 且与当前 `ETag` 匹配时返回。
+
+**响应 (503):** `public_base_url` 未配置（带 `Retry-After: 3600`）或数据库繁忙（带 `Retry-After: 2`）。
 
 ---
 

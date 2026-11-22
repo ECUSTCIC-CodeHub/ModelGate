@@ -403,6 +403,8 @@ async function ensureAllColumns(db: DatabaseAdapter) {
   await db.ensureColumn("users", "pref_model_fallback", "pref_model_fallback INTEGER DEFAULT -1");
   await db.ensureColumn("users", "pref_vision_fallback", "pref_vision_fallback INTEGER DEFAULT -1");
   await db.ensureColumn("users", "pref_quota_fallback", "pref_quota_fallback INTEGER DEFAULT -1");
+  // 默认 0：新增该列后历史公告一律不进入对外公开源，必须管理员逐条开启。
+  await db.ensureColumn("announcements", "public_visible", "public_visible INTEGER DEFAULT 0");
   await db.ensureColumn("email_send_log", "kind", "kind VARCHAR(16) NOT NULL DEFAULT 'announcement'");
   await db.ensureColumn("email_send_log", "title", "title TEXT");
   await db.ensureColumn("email_send_log", "content", "content TEXT");
@@ -584,6 +586,7 @@ async function seedDefaultSettings(db: DatabaseAdapter) {
     ["oidc_button_text", "OIDC 登录"],
     ["announcement_content", ""],
     ["announcement_display_count", "3"],
+    ["announcement_public_limit", "20"],
     ["icp_filing_number", ""],
     ["public_security_filing_number", ""],
   ];

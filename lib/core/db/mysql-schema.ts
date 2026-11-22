@@ -178,6 +178,7 @@ CREATE TABLE IF NOT EXISTS announcements (
   title VARCHAR(255) NOT NULL,
   content TEXT NOT NULL,
   pinned TINYINT(1) DEFAULT 0,
+  public_visible TINYINT(1) DEFAULT 0,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
