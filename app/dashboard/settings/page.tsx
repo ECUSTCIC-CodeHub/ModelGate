@@ -85,6 +85,7 @@ export default function AdminSettingsPage() {
   const [publicBaseUrl, setPublicBaseUrl] = useState("");
   const [announcementContent, setAnnouncementContent] = useState("");
   const [announcementDisplayCount, setAnnouncementDisplayCount] = useState(3);
+  const [announcementPublicLimit, setAnnouncementPublicLimit] = useState(20);
   const [accessGuideNotice, setAccessGuideNotice] = useState("");
   const [webhookSecret, setWebhookSecret] = useState("");
   const [corsEnabled, setCorsEnabled] = useState(false);
@@ -149,6 +150,7 @@ export default function AdminSettingsPage() {
     setPublicBaseUrl(savedBase || (typeof window !== "undefined" ? window.location.origin : ""));
     if (announcementFeatureEnabled) setAnnouncementContent(stringValue(settings.announcement_content));
     if (announcementFeatureEnabled) setAnnouncementDisplayCount(Number(settings.announcement_display_count ?? 3));
+    if (announcementFeatureEnabled) setAnnouncementPublicLimit(Number(settings.announcement_public_limit ?? 20));
     if (accessGuideNoticeFeatureEnabled) setAccessGuideNotice(stringValue(settings.access_guide_notice));
     if (webhookFeatureEnabled) setWebhookSecret(stringValue(settings.webhook_secret));
     if (uaRestrictionsFeatureEnabled) setUaRestrictions(stringValue(settings.ua_restrictions));
@@ -235,6 +237,7 @@ export default function AdminSettingsPage() {
         public_base_url: publicBaseUrl,
         ...(announcementFeatureEnabled ? { announcement_content: announcementContent } : {}),
         ...(announcementFeatureEnabled ? { announcement_display_count: announcementDisplayCount } : {}),
+        ...(announcementFeatureEnabled ? { announcement_public_limit: announcementPublicLimit } : {}),
         ...(accessGuideNoticeFeatureEnabled ? { access_guide_notice: accessGuideNotice } : {}),
         ...(webhookFeatureEnabled ? { webhook_secret: webhookSecret } : {}),
         ...(uaRestrictionsFeatureEnabled ? { ua_restrictions: uaRestrictions } : {}),
@@ -428,6 +431,8 @@ export default function AdminSettingsPage() {
             <AnnouncementSettingsCard
               announcementDisplayCount={announcementDisplayCount}
               setAnnouncementDisplayCount={setAnnouncementDisplayCount}
+              announcementPublicLimit={announcementPublicLimit}
+              setAnnouncementPublicLimit={setAnnouncementPublicLimit}
             />
           ) : null}
           {accessGuideNoticeFeatureEnabled ? (

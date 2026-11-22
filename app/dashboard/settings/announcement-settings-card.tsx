@@ -15,15 +15,20 @@ type Announcement = {
   title: string;
   content: string;
   pinned: number;
+  public_visible: number;
   created_at: string;
 };
 
 export function AnnouncementSettingsCard({
   announcementDisplayCount,
   setAnnouncementDisplayCount,
+  announcementPublicLimit,
+  setAnnouncementPublicLimit,
 }: {
   announcementDisplayCount: number;
   setAnnouncementDisplayCount: (value: number) => void;
+  announcementPublicLimit: number;
+  setAnnouncementPublicLimit: (value: number) => void;
 }) {
   const { toast } = useToast();
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -34,6 +39,7 @@ export function AnnouncementSettingsCard({
   const [formContent, setFormContent] = useState("");
   const [formPinned, setFormPinned] = useState(false);
   const [formNotifyEmail, setFormNotifyEmail] = useState(true);
+  const [formPublicVisible, setFormPublicVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const fetchAnnouncements = useCallback(async () => {
@@ -60,6 +66,7 @@ export function AnnouncementSettingsCard({
     setFormContent("");
     setFormPinned(false);
     setFormNotifyEmail(true);
+    setFormPublicVisible(false);
     setEditingId(null);
     setShowForm(false);
   }
@@ -73,6 +80,7 @@ export function AnnouncementSettingsCard({
     setFormTitle(item.title);
     setFormContent(item.content);
     setFormPinned(item.pinned === 1);
+    setFormPublicVisible(item.public_visible === 1);
     setEditingId(item.id);
     setShowForm(true);
   }
@@ -96,6 +104,7 @@ export function AnnouncementSettingsCard({
         content: formContent.trim(),
         pinned: formPinned,
         notify_email: formNotifyEmail && contentChanged,
+        public_visible: formPublicVisible,
       };
       const response = await authedFetch(url, { method, body: JSON.stringify(body) });
       const data = await response.json().catch(() => null);
@@ -164,6 +173,21 @@ export function AnnouncementSettingsCard({
           <span className="text-xs text-[var(--color-foreground-muted)]">首页概览展示最近 N 条公告，保存设置后生效。</span>
         </div>
 
+        <div className="flex items-center gap-3">
+          <label className="text-sm text-[var(--color-foreground-muted)]">公开源条数上限</label>
+          <input
+            type="number"
+            min={1}
+            max={100}
+            value={announcementPublicLimit}
+            onChange={(e) => setAnnouncementPublicLimit(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
+            className="w-20 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-hover)] px-3 py-1.5 text-sm text-[var(--color-foreground)] focus-visible:border-[var(--color-accent)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/20"
+          />
+          <span className="text-xs text-[var(--color-foreground-muted)]">
+            对外公开接口 /api/public/notices 返回的最大条数，保存设置后生效。
+          </span>
+        </div>
+
         {showForm ? (
           <div className="space-y-3 rounded-xl border border-[var(--color-border)] p-4">
             <div className="flex items-center gap-2">
@@ -204,6 +228,15 @@ export function AnnouncementSettingsCard({
               />
               同时邮件通知用户（需先在「邮件通知」中启用并配置发件账号）
             </label>
+            <label className="flex items-center gap-2 text-sm text-[var(--color-foreground)]">
+              <input
+                type="checkbox"
+                checked={formPublicVisible}
+                onChange={(e) => setFormPublicVisible(e.target.checked)}
+                className="h-4 w-4 rounded border-[var(--color-border)]"
+              />
+              同步到公开公告源（任何人无需鉴权即可读取）
+            </label>
             <div className="flex gap-2">
               <Button onClick={() => void submitForm()} disabled={submitting}>
                 {editingId !== null ? "保存" : "创建"}
@@ -236,6 +269,11 @@ export function AnnouncementSettingsCard({
                       <Pin className="h-4 w-4 shrink-0 text-[var(--color-accent)]" />
                     ) : null}
                     <span className="truncate font-medium text-[var(--color-foreground)]">{item.title}</span>
+                    {item.public_visible === 1 ? (
+                      <span className="shrink-0 rounded border border-[var(--color-accent)]/40 px-1.5 py-0.5 text-[10px] text-[var(--color-accent)]">
+                        公开
+                      </span>
+                    ) : null}
                     <span className="ml-auto shrink-0 text-xs text-[var(--color-foreground-muted)]">
                       {formatAnnouncementDate(item.created_at, true)}
                     </span>
