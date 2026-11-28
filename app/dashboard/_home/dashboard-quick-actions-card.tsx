@@ -1,6 +1,6 @@
 "use client";
 
-import { Cog, KeyRound, Megaphone, ShieldCheck, Sparkles, Users, Waypoints } from "lucide-react";
+import { Cog, FlaskConical, KeyRound, Megaphone, ShieldCheck, Sparkles, Users, Waypoints } from "lucide-react";
 import { SectionTitle } from "@/components/dashboard/section-title";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -8,10 +8,11 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 type DashboardQuickActionsCardProps = {
   isAdmin: boolean;
   announcementEnabled: boolean;
+  playgroundEnabled: boolean;
   onNavigate: (href: string) => void;
 };
 
-export function DashboardQuickActionsCard({ isAdmin, announcementEnabled, onNavigate }: DashboardQuickActionsCardProps) {
+export function DashboardQuickActionsCard({ isAdmin, announcementEnabled, playgroundEnabled, onNavigate }: DashboardQuickActionsCardProps) {
   return (
     <Card>
       <CardHeader>
@@ -30,6 +31,12 @@ export function DashboardQuickActionsCard({ isAdmin, announcementEnabled, onNavi
           <ShieldCheck className="h-4 w-4" />
           查看可用模型
         </Button>
+        {playgroundEnabled ? (
+          <Button variant="outline" onClick={() => onNavigate("/dashboard/playground")}>
+            <FlaskConical className="h-4 w-4" />
+            去操练场试跑
+          </Button>
+        ) : null}
         {announcementEnabled ? (
           <Button variant="outline" onClick={() => window.dispatchEvent(new CustomEvent("announcement:reopen"))}>
             <Megaphone className="h-4 w-4" />

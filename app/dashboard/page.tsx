@@ -34,7 +34,12 @@ export default function DashboardHomePage() {
 
         <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
           <DashboardTokenTrendCard chartReady={dashboard.chartReady} summary={dashboard.summary} />
-          <DashboardQuickActionsCard isAdmin={isAdmin} announcementEnabled={modelGateFeatures.announcement} onNavigate={navigate} />
+          <DashboardQuickActionsCard
+            isAdmin={isAdmin}
+            announcementEnabled={modelGateFeatures.announcement}
+            playgroundEnabled={modelGateFeatures.playground}
+            onNavigate={navigate}
+          />
         </div>
 
         <DashboardTopUsageTables isAdmin={isAdmin} summary={dashboard.summary} />
