@@ -24,11 +24,14 @@ export function stringifyAllowedModelAliases(aliases: string[]) {
   return JSON.stringify(normalized);
 }
 
+// 别名是否存在只看「未删除」：白名单是授权，启用态决定的是能否路由过去。
+// 若这里要求 enabled = 1，禁用渠道上自动同步进来的别名会在管理员下次保存组时被
+// 当作「不存在」静默剔除，等渠道重新启用后用户反而失去访问权。
 export async function listExistingModelAliases(aliases: string[]): Promise<string[]> {
   if (aliases.length === 0) return [];
   const placeholders = aliases.map(() => "?").join(",");
   const rows = await gatewayDb.query<{ alias: string }>(
-    `SELECT DISTINCT alias FROM models WHERE alias IN (${placeholders}) AND enabled = 1 AND deleted_at IS NULL`,
+    `SELECT DISTINCT alias FROM models WHERE alias IN (${placeholders}) AND deleted_at IS NULL`,
     aliases,
   );
   const existing = new Set(rows.map((r) => r.alias));

@@ -137,9 +137,16 @@ export function GroupTable({
                 </TableCell>
               ) : null}
               <TableCell className="max-w-48">
-                <span className="block truncate text-[var(--color-foreground-secondary)]">
-                  {row.allowed_model_aliases.length > 0 ? row.allowed_model_aliases.join(", ") : "-"}
-                </span>
+                <div className="flex flex-col items-start gap-1">
+                  {row.auto_whitelist_models === 1 ? (
+                    <Badge variant="outline" title="同步上游模型、批量添加或单条新建的非公开模型会自动追加到本组白名单">
+                      自动接收
+                    </Badge>
+                  ) : null}
+                  <span className="block max-w-full truncate text-[var(--color-foreground-secondary)]" title={row.allowed_model_aliases.join(", ")}>
+                    {row.allowed_model_aliases.length > 0 ? row.allowed_model_aliases.join(", ") : "-"}
+                  </span>
+                </div>
               </TableCell>
               <TableCell className="max-w-48">
                 <span className="block truncate text-[var(--color-foreground-secondary)]" title={formatAllowedChannels(row.allowed_channel_ids, channelOptions)}>

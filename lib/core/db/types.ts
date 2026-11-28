@@ -89,6 +89,7 @@ export type DbGroup = {
   period_cycles: string | null;
   allowed_model_aliases: string;
   allowed_channel_ids: string;
+  auto_whitelist_models: number;
   oidc_claim_value: string | null;
   oidc_claim_expr: string | null;
   oidc_claim_priority: number;

@@ -1352,7 +1352,7 @@ Claim 表达式示例：`role == "certified"`、`tags contains "先锋会员"`�
 | rpm / qps / tpm | int | 否 | -1 | 速率限制，-1 表示继承组设置 |
 | quota_tokens / quota_requests | int/null | 否 | null | 总量配额，`null` 表示继承组设置，`-1` 表示不限制（覆盖组） |
 | period_cycles | object[]/null | 否 | [] | 多档重置周期，见「多档重置周期」一节（仅完整版）；档位内额度留空表示继承组档，`-1` 表示不限制并覆盖组档 |
-| allowed_model_aliases | string[] | 否 | [] | 非公开模型白名单，为空表示不额外授权（公开模型不受白名单限制） |
+| allowed_model_aliases | string[] | 否 | [] | 非公开模型白名单，为空表示不额外授权（公开模型不受白名单限制）。保存时按「别名是否存在于 models 表且未删除」校验，禁用模型的别名会保留（禁用只影响路由，不影响授权） |
 | note | string | 否 | null | 备注，最长 500 字符 |
 
 **响应 (201):**
@@ -1551,6 +1551,7 @@ Claim 表达式示例：`role == "certified"`、`tags contains "先锋会员"`�
       "period_cycles": null,
       "allowed_model_aliases": [],
       "allowed_channel_ids": [],
+      "auto_whitelist_models": 0,
       "oidc_claim_expr": null,
       "oidc_claim_priority": 0,
       "is_default": 1,
@@ -1581,6 +1582,7 @@ Claim 表达式示例：`role == "certified"`、`tags contains "先锋会员"`�
   ],
   "allowed_model_aliases": ["gpt-4", "claude-3"],
   "allowed_channel_ids": [1, 2],
+  "auto_whitelist_models": false,
   "oidc_claim_expr": "role == \"vip\"",
   "oidc_claim_priority": 100,
   "is_default": false
@@ -1594,8 +1596,9 @@ Claim 表达式示例：`role == "certified"`、`tags contains "先锋会员"`�
 | rpm / qps / tpm | int | 否 | -1 | 速率限制，-1 表示不限 |
 | quota_requests / quota_tokens | int/null | 否 | null | 总量配额，null 表示不限 |
 | period_cycles | object[] | 否 | [] | 多档重置周期，见「多档重置周期」一节；组档按每用户独立计数生效，用户档可按周期继承或覆盖（仅完整版） |
-| allowed_model_aliases | string[] | 否 | [] | 非公开模型白名单，为空表示不额外授权（公开模型不受白名单限制） |
+| allowed_model_aliases | string[] | 否 | [] | 非公开模型白名单，为空表示不额外授权（公开模型不受白名单限制）。保存时按「别名是否存在于 models 表且未删除」校验，禁用模型的别名会保留（禁用只影响路由，不影响授权） |
 | allowed_channel_ids | int[] | 否 | [] | 可命中渠道白名单（按渠道 id），为空表示允许所有渠道；不在白名单内的渠道在路由和模型列表中会被过滤 |
+| auto_whitelist_models | bool | 否 | false | 自动接收新模型：开启后（且组处于启用状态），同步上游模型、批量添加或单条新建的**非公开**模型会自动追加到本组模型白名单（仅并集追加，不覆盖已有别名；公开模型不受白名单限制故不写入） |
 | oidc_claim_expr | string | 否 | null | OIDC Claim 匹配表达式，最长 512 字符 |
 | oidc_claim_priority | int | 否 | 0 | 匹配优先级，0-9999，越大越优先 |
 | is_default | bool | 否 | false | 设为默认组（新用户自动加入） |
@@ -1647,6 +1650,8 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 更新用户组，所有字段可选。
 
 **认证:** 管理员
+
+请求体字段与 `POST /api/admin/groups` 一致（均为可选），其中 `auto_whitelist_models` 可单独切换该组的「自动接收新模型」开关。
 
 **响应 (200):**
 ```json
@@ -2203,7 +2208,7 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 | request_quota | int | 否 | 请求额度；`kind=reset` 时必须留空 |
 | period_cycles | object[] | 否 | 重置周期额度，见「多档重置周期」一节；核销时随额度一起下发到用户持有的定向额度（仅完整版）。`kind=reset` 时忽略 |
 | allowed_channel_ids | int[] | 否 | 限定渠道 ID 列表，空表示不限制 |
-| allowed_model_aliases | string[] | 否 | 限定模型别名列表，空表示不限制 |
+| allowed_model_aliases | string[] | 否 | 限定模型别名列表，空表示不限制；按「别名是否存在于 models 表且未删除」校验，禁用模型的别名同样可限定 |
 | allowed_group_ids | int[] | 否 | 限定用户组 ID 列表，仅列表内用户组的成员可兑换；空表示不限制。不传与 `[]` 等价，均为不限制 |
 | expires_at | string \| null | 否 | 有效期，接受 `YYYY-MM-DD`、`YYYY-MM-DD HH:MM[:SS[.SSS]]` 以及 `T`/空格分隔的 ISO 写法（如 `2026-12-01T00:00:00Z`）；不带时区后缀按 UTC 解释；须晚于当前时间。不传、`null`、空串或纯空白串都表示长期有效 |
 | max_uses | int | 否 | 每个码最多兑换次数，0 表示不限（默认 1） |

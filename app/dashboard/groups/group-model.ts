@@ -12,6 +12,7 @@ export type GroupRow = {
   period_cycles: string | null;
   allowed_model_aliases: string[];
   allowed_channel_ids: number[];
+  auto_whitelist_models: number;
   oidc_claim_expr: string | null;
   oidc_claim_priority: number;
   is_default: number;
@@ -61,6 +62,7 @@ export type GroupForm = {
   period_cycles: PeriodCycleDraft[];
   allowed_model_aliases: string[];
   allowed_channel_ids: number[];
+  auto_whitelist_models: boolean;
   oidc_claim_expr: string;
   oidc_claim_priority: string;
   is_default: boolean;
@@ -78,6 +80,7 @@ export const initialForm: GroupForm = {
   period_cycles: [],
   allowed_model_aliases: [],
   allowed_channel_ids: [],
+  auto_whitelist_models: false,
   oidc_claim_expr: "",
   oidc_claim_priority: "0",
   is_default: false,

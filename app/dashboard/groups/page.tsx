@@ -53,6 +53,7 @@ export default function AdminGroupsPage() {
         onFormChange={admin.updateForm}
         onToggleAllowedAlias={admin.toggleAllowedAlias}
         onToggleAllowedChannel={admin.toggleAllowedChannel}
+        onToggleAutoWhitelist={admin.toggleAutoWhitelist}
         onSubmit={admin.submitGroup}
       />
     </DashboardShell>

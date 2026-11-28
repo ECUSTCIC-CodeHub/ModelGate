@@ -22,6 +22,7 @@ const createSchema = z.object({
   period_cycles: z.unknown().optional(),
   allowed_model_aliases: z.array(z.string().min(1)).optional(),
   allowed_channel_ids: z.array(z.number().int().positive()).optional(),
+  auto_whitelist_models: z.boolean().optional(),
   oidc_claim_expr: z.string().max(512).nullable().optional(),
   oidc_claim_priority: z.number().int().min(0).max(9999).optional(),
   is_default: z.boolean().optional(),
@@ -103,8 +104,8 @@ export async function POST(request: Request) {
 
     return tx
       .execute(
-        `INSERT INTO \`groups\` (name, description, qps, rpm, tpm, quota_requests, quota_tokens, period_cycles, allowed_model_aliases, allowed_channel_ids, oidc_claim_expr, oidc_claim_priority, is_default)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO \`groups\` (name, description, qps, rpm, tpm, quota_requests, quota_tokens, period_cycles, allowed_model_aliases, allowed_channel_ids, auto_whitelist_models, oidc_claim_expr, oidc_claim_priority, is_default)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           parsed.data.name,
           parsed.data.description?.trim() || null,
@@ -116,6 +117,7 @@ export async function POST(request: Request) {
           periodCycles,
           stringifyAllowedModelAliases(existingAliases),
           stringifyAllowedChannelIds(channelIds),
+          parsed.data.auto_whitelist_models === true ? 1 : 0,
           exprTrimmed,
           modelGateFeatures.oidc ? parsed.data.oidc_claim_priority ?? 0 : 0,
           setDefault ? 1 : 0,

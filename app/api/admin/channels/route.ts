@@ -21,6 +21,7 @@ import { validatePeriodCycles, serializePeriodCycles } from "@/lib/gateway/perio
 import { normalizeMultiplierSchedules, parseMultiplierSchedules, validateMultiplierSchedules } from "@/lib/gateway/multiplier-schedule";
 import { serializeRetryStatusCodes } from "@/lib/gateway/upstream-error";
 import { QUOTA_MODES } from "@/lib/gateway/quota-mode";
+import { syncAutoWhitelistAliases } from "@/lib/services/model-whitelist-sync";
 
 const proxyUrlSchema = z.string().max(1000).optional().refine(isValidProxyUrl);
 
@@ -294,6 +295,14 @@ export async function POST(request: Request) {
 
     return channelId;
   });
+
+  // 渠道创建时带出的非公开模型同样触发自动白名单，与单条模型创建保持同一行为
+  const nonPublicAliases = (parsed.data.models ?? [])
+    .filter((model) => model.is_public === false)
+    .map((model) => model.alias);
+  if (nonPublicAliases.length > 0) {
+    await syncAutoWhitelistAliases(nonPublicAliases);
+  }
 
   const row = await gatewayDb.queryOne("SELECT * FROM channels WHERE id = ? AND deleted_at IS NULL", [channelId]);
   const createdRow = row as { created_by?: number | null; api_key?: string | null; api_key_private?: number | null } | undefined;

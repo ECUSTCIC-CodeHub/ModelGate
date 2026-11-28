@@ -34,6 +34,7 @@ function buildGroupForm(row: GroupRow): GroupForm {
     period_cycles: cyclesToDrafts(parsePeriodCycles(row.period_cycles)),
     allowed_model_aliases: row.allowed_model_aliases ?? [],
     allowed_channel_ids: row.allowed_channel_ids ?? [],
+    auto_whitelist_models: row.auto_whitelist_models === 1,
     oidc_claim_expr: row.oidc_claim_expr ?? "",
     oidc_claim_priority: String(row.oidc_claim_priority ?? 0),
     is_default: row.is_default === 1,
@@ -59,6 +60,7 @@ function buildGroupPayload(
     } : {}),
     allowed_model_aliases: form.allowed_model_aliases,
     allowed_channel_ids: form.allowed_channel_ids,
+    auto_whitelist_models: form.auto_whitelist_models,
     ...(oidcFeatureEnabled ? {
       oidc_claim_expr: form.oidc_claim_expr.trim() || null,
       oidc_claim_priority: Number(form.oidc_claim_priority) || 0,
@@ -112,8 +114,9 @@ export function useGroupAdmin() {
         const unique = new Map<string, AliasOption>();
         for (const row of items) {
           if (row.is_public === 1) continue;
-          if (row.enabled === 0) continue;
-          if (!unique.has(row.alias)) unique.set(row.alias, row);
+          // 同一别名可能出现在多个渠道：优先保留启用实例，只有全部实例都禁用时才标注「已禁用」
+          const current = unique.get(row.alias);
+          if (!current || (current.enabled === 0 && row.enabled === 1)) unique.set(row.alias, row);
         }
         setAliasOptions([...unique.values()].sort((a, b) => a.alias.localeCompare(b.alias)));
       }
@@ -164,6 +167,10 @@ export function useGroupAdmin() {
         ? current.allowed_channel_ids.filter((id) => id !== channelId)
         : [...current.allowed_channel_ids, channelId].sort((a, b) => a - b),
     }));
+  }
+
+  function toggleAutoWhitelist(enabled: boolean) {
+    setForm((current) => ({ ...current, auto_whitelist_models: enabled }));
   }
 
   async function submitGroup(event: FormEvent<HTMLFormElement>) {
@@ -233,6 +240,7 @@ export function useGroupAdmin() {
     openEditGroup,
     toggleAllowedAlias,
     toggleAllowedChannel,
+    toggleAutoWhitelist,
     submitGroup,
     removeGroup,
   };

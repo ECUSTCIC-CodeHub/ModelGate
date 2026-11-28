@@ -327,6 +327,9 @@ async function ensureAllColumns(db: DatabaseAdapter) {
   await db.ensureColumn("groups", "period_quota_tokens", "period_quota_tokens INTEGER");
   await db.ensureColumn("groups", "period_quota_requests", "period_quota_requests INTEGER");
   await db.ensureColumn("groups", "allowed_channel_ids", "allowed_channel_ids TEXT DEFAULT '[]'");
+  // 组级常驻开关：新模型创建（含同步上游、批量添加）时自动追加到该组模型白名单。
+  // DDL 与 mysql-schema.ts 的 TINYINT(1) 保持一致，避免新库与存量库列类型不同。
+  await db.ensureColumn("groups", "auto_whitelist_models", "auto_whitelist_models TINYINT(1) DEFAULT 0");
   await db.ensureColumn("users", "quota_period", "quota_period INTEGER");
   await db.ensureColumn("users", "period_quota_tokens", "period_quota_tokens INTEGER");
   await db.ensureColumn("users", "period_quota_requests", "period_quota_requests INTEGER");

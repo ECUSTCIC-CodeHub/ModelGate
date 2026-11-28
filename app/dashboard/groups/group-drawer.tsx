@@ -27,6 +27,7 @@ type GroupDrawerProps = {
   onFormChange: (patch: Partial<GroupForm>) => void;
   onToggleAllowedAlias: (alias: string) => void;
   onToggleAllowedChannel: (channelId: number) => void;
+  onToggleAutoWhitelist: (enabled: boolean) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void | Promise<void>;
 };
 
@@ -42,6 +43,7 @@ export function GroupDrawer({
   onFormChange,
   onToggleAllowedAlias,
   onToggleAllowedChannel,
+  onToggleAutoWhitelist,
   onSubmit,
 }: GroupDrawerProps) {
   return (
@@ -68,6 +70,7 @@ export function GroupDrawer({
             channelOptions={channelOptions}
             onToggleAllowedAlias={onToggleAllowedAlias}
             onToggleAllowedChannel={onToggleAllowedChannel}
+            onToggleAutoWhitelist={onToggleAutoWhitelist}
           />
           <SheetFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>取消</Button>

@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS \`groups\` (
   period_cycles TEXT DEFAULT NULL,
   allowed_model_aliases TEXT DEFAULT NULL,
   allowed_channel_ids TEXT DEFAULT NULL,
+  auto_whitelist_models TINYINT(1) DEFAULT 0,
   oidc_claim_value TEXT,
   oidc_claim_expr TEXT,
   oidc_claim_priority INT DEFAULT 0,

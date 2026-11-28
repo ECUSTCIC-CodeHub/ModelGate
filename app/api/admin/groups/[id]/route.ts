@@ -22,6 +22,7 @@ const updateSchema = z.object({
   period_cycles: z.unknown().optional(),
   allowed_model_aliases: z.array(z.string().min(1)).optional(),
   allowed_channel_ids: z.array(z.number().int().positive()).optional(),
+  auto_whitelist_models: z.boolean().optional(),
   oidc_claim_expr: z.string().max(512).nullable().optional(),
   oidc_claim_priority: z.number().int().min(0).max(9999).optional(),
   is_default: z.boolean().optional(),
@@ -93,6 +94,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
         period_cycles: string | null;
         allowed_model_aliases: string;
         allowed_channel_ids: string;
+        auto_whitelist_models: number;
         oidc_claim_expr: string | null;
         oidc_claim_priority: number;
         is_default: number;
@@ -148,6 +150,10 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       parsed.data.allowed_channel_ids === undefined
         ? existing.allowed_channel_ids
         : stringifyAllowedChannelIds(await listExistingChannelIds(parsed.data.allowed_channel_ids)),
+    auto_whitelist_models:
+      parsed.data.auto_whitelist_models === undefined
+        ? existing.auto_whitelist_models ?? 0
+        : parsed.data.auto_whitelist_models ? 1 : 0,
     oidc_claim_expr:
       parsed.data.oidc_claim_expr === undefined || !modelGateFeatures.oidc
         ? existing.oidc_claim_expr
@@ -173,7 +179,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
          SET name = ?, description = ?, qps = ?, rpm = ?, tpm = ?,
              quota_requests = ?, quota_tokens = ?,
              period_cycles = ?,
-             allowed_model_aliases = ?, allowed_channel_ids = ?,
+             allowed_model_aliases = ?, allowed_channel_ids = ?, auto_whitelist_models = ?,
              oidc_claim_expr = ?, oidc_claim_priority = ?, is_default = ?, enabled = ?
          WHERE id = ?`,
         [
@@ -187,6 +193,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
           merged.period_cycles,
           merged.allowed_model_aliases,
           merged.allowed_channel_ids,
+          merged.auto_whitelist_models,
           merged.oidc_claim_expr,
           merged.oidc_claim_priority,
           merged.is_default,

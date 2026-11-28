@@ -14,6 +14,7 @@ import { MODEL_SYSTEM_PROMPT_MAX_LENGTH } from "@/lib/gateway/model-system-promp
 import { serializeRetryStatusCodes } from "@/lib/gateway/upstream-error";
 import { validatePeriodCycles, serializePeriodCycles } from "@/lib/gateway/period-cycles";
 import { validateMultiplierSchedules, normalizeMultiplierSchedules } from "@/lib/gateway/multiplier-schedule";
+import { syncAutoWhitelistAliases } from "@/lib/services/model-whitelist-sync";
 
 const QUOTA_MODES = ["follow_group", "bypass_group", "independent", "dual"] as const;
 
@@ -151,5 +152,12 @@ export async function POST(request: Request) {
   });
 
   const row = await gatewayDb.queryOne("SELECT * FROM models WHERE id = ? AND deleted_at IS NULL", [result.lastInsertRowid]);
+
+  // 非公开模型创建后，若有用户组开启「自动接收新模型」，把该别名补进其白名单。
+  // 公开模型不受白名单限制，无需写库。
+  if (parsed.data.is_public === false) {
+    await syncAutoWhitelistAliases([parsed.data.alias]);
+  }
+
   return jsonOk({ message: "模型创建成功。", data: row }, 201);
 }

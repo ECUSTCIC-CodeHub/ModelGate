@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS groups (
   quota_tokens INTEGER,
   period_cycles TEXT DEFAULT NULL,
   allowed_model_aliases TEXT DEFAULT '[]',
+  auto_whitelist_models INTEGER DEFAULT 0,
   is_default INTEGER DEFAULT 0,
   enabled INTEGER DEFAULT 1,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
