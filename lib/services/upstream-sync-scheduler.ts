@@ -1,5 +1,6 @@
 import { getGatewaySettings } from "@/lib/core/settings";
 import { clampUpstreamSyncIntervalMinutes } from "@/lib/shared/utils";
+import { isAutoSyncExcluded, parseAutoSyncExcludesResult } from "@/lib/gateway/channel-sync-exclude";
 import {
   executeMissingModelSync,
   loadSyncableChannels,
@@ -19,13 +20,18 @@ let lastRunStartedAt = 0;
 type UpstreamSyncRoundSummary = {
   channelCount: number;
   failedChannels: number;
+  skippedChannels: number;
   created: number;
 };
+
+// 同一份异常名单只打一次错误日志：名单修好前每轮都重复报错只会淹没日志
+const reportedDirtyExcludes = new Set<string>();
 
 // 单轮同步：只处理「参与定时同步」的启用渠道，逐渠道「拉上游 -> 有缺失才写库」。单渠道失败只记录日志，
 // 不影响其它渠道；模型创建与白名单写入由共享服务内部的串行队列与事务保证幂等。
 async function runUpstreamSyncRound(channels: SyncableChannelRow[]): Promise<UpstreamSyncRoundSummary> {
   let failedChannels = 0;
+  let skippedChannels = 0;
   let created = 0;
 
   for (const channel of channels) {
@@ -38,7 +44,23 @@ async function runUpstreamSyncRound(channels: SyncableChannelRow[]): Promise<Ups
       }
       if (preview.missing.length === 0) continue;
 
-      const result = await executeMissingModelSync(channel, preview.missing, { loadModels: false });
+      // 渠道级排除名单只作用于定时任务：命中的上游模型既不预览也不创建，
+      // 管理员需要它们时可在手动同步或模型管理里显式创建
+      const excludeConfig = parseAutoSyncExcludesResult(channel.auto_sync_exclude);
+      if (excludeConfig.dirty) {
+        // fail-closed：名单存坏了就跳过该渠道，避免把管理员本想排除的模型建出来
+        skippedChannels += 1;
+        const key = `${channel.id}:${channel.auto_sync_exclude}`;
+        if (!reportedDirtyExcludes.has(key)) {
+          reportedDirtyExcludes.add(key);
+          console.error(`[upstream-sync] 渠道 ${channel.id}（${channel.name}）的自动同步排除名单无法解析，已跳过该渠道；请到渠道管理修正或清空该字段`);
+        }
+        continue;
+      }
+      const missing = preview.missing.filter((id) => !isAutoSyncExcluded(id, excludeConfig.patterns));
+      if (missing.length === 0) continue;
+
+      const result = await executeMissingModelSync(channel, missing, { loadModels: false });
       if (!result) continue;
       created += result.created;
       console.log(`[upstream-sync] 渠道 ${channel.id}（${channel.name}）新建 ${result.created} 个模型，写入 ${result.whitelisted_groups} 个用户组白名单`);
@@ -48,7 +70,7 @@ async function runUpstreamSyncRound(channels: SyncableChannelRow[]): Promise<Ups
     }
   }
 
-  return { channelCount: channels.length, failedChannels, created };
+  return { channelCount: channels.length, failedChannels, skippedChannels, created };
 }
 
 function scheduleTick(delayMs: number) {
@@ -78,8 +100,11 @@ async function tick(): Promise<void> {
     // 否则每轮都失败会退化成每分钟重试一遍所有渠道。
     lastRunStartedAt = Date.now();
     const summary = await runUpstreamSyncRound(channels);
-    if (summary.created > 0 || summary.failedChannels > 0) {
-      console.log(`[upstream-sync] 本轮完成：${summary.channelCount} 个渠道，新建 ${summary.created} 个模型，失败 ${summary.failedChannels} 个渠道`);
+    if (summary.created > 0 || summary.failedChannels > 0 || summary.skippedChannels > 0) {
+      console.log(
+        `[upstream-sync] 本轮完成：${summary.channelCount} 个渠道，新建 ${summary.created} 个模型，失败 ${summary.failedChannels} 个渠道`
+        + (summary.skippedChannels > 0 ? `，跳过 ${summary.skippedChannels} 个渠道（排除名单异常）` : ""),
+      );
     }
   } catch (error) {
     // 读设置或查渠道失败不影响网关运行，下一轮再试

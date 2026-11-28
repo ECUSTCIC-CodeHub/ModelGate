@@ -18,9 +18,10 @@ export type SyncableChannelRow = {
   custom_headers: string | null;
   supported_protocols: string;
   enabled: number;
+  auto_sync_exclude: string | null;
 };
 
-export const SYNCABLE_CHANNEL_COLUMNS = "id, name, base_url, api_key, user_agent, proxy_url, custom_headers, supported_protocols, enabled";
+export const SYNCABLE_CHANNEL_COLUMNS = "id, name, base_url, api_key, user_agent, proxy_url, custom_headers, supported_protocols, enabled, auto_sync_exclude";
 
 // 批量同步与定时任务共用的渠道加载：onlyEnabled 只取启用渠道；autoSyncOnly 只取参与定时同步的渠道；
 // 指定 ids 时按 ids 精确加载（含禁用渠道）

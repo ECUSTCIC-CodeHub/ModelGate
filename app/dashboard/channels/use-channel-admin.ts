@@ -13,6 +13,12 @@ import {
   parseRequestBodyOmitInput,
 } from "@/lib/gateway/request-body-omit";
 import {
+  AUTO_SYNC_EXCLUDE_MAX_ENTRIES,
+  AUTO_SYNC_EXCLUDE_MAX_LENGTH,
+  formatAutoSyncExcludeInput,
+  parseAutoSyncExcludeInput,
+} from "@/lib/gateway/channel-sync-exclude";
+import {
   initialChannelForm,
   initialModelDraft,
   initialModelForm,
@@ -260,6 +266,7 @@ export function useChannelAdmin() {
       period_cycles: cyclesToDrafts(parsePeriodCycles(row.period_cycles)),
       force_include_usage: row.force_include_usage === 1,
       auto_sync_models: row.auto_sync_models === 1,
+      auto_sync_exclude: formatAutoSyncExcludeInput(row.auto_sync_exclude),
       ua_restrictions: row.ua_restrictions ?? "",
       expires_at: expiresAtToInputValue(row.expires_at),
       time_restrictions: timeRestrictions.windows,
@@ -396,6 +403,14 @@ export function useChannelAdmin() {
       });
       return;
     }
+    const autoSyncExclude = parseAutoSyncExcludeInput(channelForm.auto_sync_exclude);
+    if (autoSyncExclude === null) {
+      toast({
+        variant: "error",
+        description: `自动同步排除模型每行一个上游模型 ID（最多 ${AUTO_SYNC_EXCLUDE_MAX_ENTRIES} 条，单条最长 ${AUTO_SYNC_EXCLUDE_MAX_LENGTH} 字符，支持 * 通配）。`,
+      });
+      return;
+    }
 
     // 未选星期的行表达不了任何限制，静默丢弃等于把这条限制删掉；
     // 要求显式选星期或删除该行，避免「以为还在限制、其实已经放开」
@@ -468,6 +483,7 @@ export function useChannelAdmin() {
           timeout: channelForm.timeout,
           force_include_usage: channelForm.force_include_usage,
           auto_sync_models: channelForm.auto_sync_models,
+          auto_sync_exclude: autoSyncExclude,
           ua_restrictions: channelForm.ua_restrictions,
           expires_at: expiresAtFromInputValue(channelForm.expires_at),
           time_restrictions: timeRestrictionsJson,
@@ -503,6 +519,7 @@ export function useChannelAdmin() {
       timeout: channelForm.timeout,
       force_include_usage: channelForm.force_include_usage,
       auto_sync_models: channelForm.auto_sync_models,
+      auto_sync_exclude: autoSyncExclude,
       ua_restrictions: channelForm.ua_restrictions,
       expires_at: expiresAtFromInputValue(channelForm.expires_at),
       time_restrictions: timeRestrictionsJson,

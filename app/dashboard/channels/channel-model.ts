@@ -100,6 +100,8 @@ export type Channel = {
   quota_requests: number | null;
   force_include_usage: number;
   auto_sync_models: number;
+  // 定时同步排除的上游模型 ID（JSON 字符串数组，仅定时任务生效）
+  auto_sync_exclude: string | null;
   ua_restrictions: string;
   expires_at: string | null;
   time_restrictions: string;
@@ -153,6 +155,8 @@ export type ChannelForm = {
   period_cycles: PeriodCycleDraft[];
   force_include_usage: boolean;
   auto_sync_models: boolean;
+  // 表单按「每行一个」编辑，提交时序列化成 JSON 数组
+  auto_sync_exclude: string;
   ua_restrictions: string;
   expires_at: string;
   // 表单里存墙上时间的行，提交时按 time_restrictions_time_zone 换算成 UTC JSON；
@@ -286,6 +290,7 @@ export const initialChannelForm: ChannelForm = {
   period_cycles: [],
   force_include_usage: true,
   auto_sync_models: false,
+  auto_sync_exclude: "",
   ua_restrictions: "",
   expires_at: "",
   time_restrictions: [],

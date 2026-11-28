@@ -321,6 +321,18 @@ export function ChannelDrawer({
               </p>
             </div>
             <div className="space-y-2 md:col-span-2">
+              <Label>自动同步排除模型</Label>
+              <textarea
+                className="min-h-16 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-foreground)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-ring)] disabled:opacity-50"
+                placeholder={"每行一个上游模型 ID，例如：\ntext-embedding-*"}
+                value={form.auto_sync_exclude}
+                onChange={(e) => onFormChange({ auto_sync_exclude: e.target.value })}
+              />
+              <p className="text-xs text-[var(--color-foreground-muted)]">
+                只对定时任务生效：命中的上游模型不会被自动创建（支持 * 通配、忽略大小写，最多 50 条、单条最长 255 字符）；留空表示不排除。手动同步与模型管理不受该名单影响。
+              </p>
+            </div>
+            <div className="space-y-2 md:col-span-2">
               <Label>User-Agent 限制</Label>
               <UaRestrictionsEditor
                 rules={jsonToRules(form.ua_restrictions)}

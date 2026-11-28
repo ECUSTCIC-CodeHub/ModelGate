@@ -13,6 +13,7 @@ import { disableExpiredChannels } from "@/lib/gateway/channel-expiry";
 import { disableExpiredModels } from "@/lib/gateway/model-expiry";
 import { stringifyCustomHeaders, stringifyHeaderMappings, validateCustomHeaders, validateHeaderMappings } from "@/lib/gateway/custom-headers";
 import { stringifyRequestBodyOmit, validateRequestBodyOmit } from "@/lib/gateway/request-body-omit";
+import { stringifyAutoSyncExcludes, validateAutoSyncExcludes } from "@/lib/gateway/channel-sync-exclude";
 import { serializeRetryStatusCodes } from "@/lib/gateway/upstream-error";
 import { isMaskedApiKey, looksLikeMaskedApiKey, maskApiKey, resolveSubmittedApiKey } from "@/lib/shared/redact";
 import { readJsonBodyCapped } from "@/lib/core/request-body";
@@ -42,6 +43,8 @@ const updateSchema = z.object({
   force_include_usage: z.boolean().optional(),
   // 参与上游模型定时同步；不传保持原值
   auto_sync_models: z.boolean().optional(),
+  // 定时同步排除的上游模型 ID（支持 * 通配）；不传保持原值，传 [] 或 null 清空
+  auto_sync_exclude: z.array(z.string()).max(50).nullable().optional(),
   ua_restrictions: z.string().max(20000).optional(),
   expires_at: z.string().max(32).nullable().optional(),
   time_restrictions: z.string().max(20000).optional(),
@@ -81,6 +84,16 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 
   const existing = await gatewayDb.queryOne("SELECT * FROM channels WHERE id = ? AND deleted_at IS NULL", [id]);
   if (!existing) return jsonError("渠道不存在", 404);
+
+  // 字段缺席保持原值；显式传入（含空数组/null）按本次提交序列化，空数组即清空排除名单
+  let autoSyncExclude: string | null = null;
+  let autoSyncExcludeProvided = false;
+  if (parsed.data.auto_sync_exclude !== undefined) {
+    const validation = validateAutoSyncExcludes(parsed.data.auto_sync_exclude);
+    if (!validation.ok) return jsonError(validation.error, 400);
+    autoSyncExclude = stringifyAutoSyncExcludes(validation.patterns);
+    autoSyncExcludeProvided = true;
+  }
 
   // 字段缺席保持原值，传 [] 或 null 清空渠道分时倍率。
   // 先确认渠道存在再校验，避免对不存在的渠道返回参数错误。
@@ -259,6 +272,9 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
         : parsed.data.auto_sync_models
           ? 1
           : 0,
+    auto_sync_exclude: autoSyncExcludeProvided
+      ? autoSyncExclude
+      : (existing as { auto_sync_exclude?: string | null }).auto_sync_exclude ?? null,
     enabled: nextEnabled,
   };
 
@@ -280,7 +296,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       .execute(
         `UPDATE channels
          SET name = ?, base_url = ?, api_key = ?, supported_protocols = ?, user_agent = ?, proxy_url = ?, enabled = ?, weight = ?, max_concurrency = ?, timeout = ?,
-             quota_mode = ?, quota_tokens = ?, quota_requests = ?, period_cycles = ?, force_include_usage = ?, ua_restrictions = ?, expires_at = ?, time_restrictions = ?, custom_headers = ?, request_body_omit = ?, group_name = ?, retry_status_codes = ?, header_mappings = ?, multiplier_schedules = ?, api_key_private = ?, created_by = ?, auto_sync_models = ?
+             quota_mode = ?, quota_tokens = ?, quota_requests = ?, period_cycles = ?, force_include_usage = ?, ua_restrictions = ?, expires_at = ?, time_restrictions = ?, custom_headers = ?, request_body_omit = ?, group_name = ?, retry_status_codes = ?, header_mappings = ?, multiplier_schedules = ?, api_key_private = ?, created_by = ?, auto_sync_models = ?, auto_sync_exclude = ?
          WHERE id = ?`,
         [
           (merged as { name: string }).name,
@@ -314,6 +330,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
           nextPrivate,
           nextCreatedBy,
           (merged as { auto_sync_models: number }).auto_sync_models,
+          (merged as { auto_sync_exclude: string | null }).auto_sync_exclude ?? null,
           id,
         ],
       );

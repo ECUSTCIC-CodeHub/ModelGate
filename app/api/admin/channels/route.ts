@@ -17,6 +17,7 @@ import type { ModelRow } from "@/app/dashboard/channels/channel-model";
 import { readJsonBodyCapped } from "@/lib/core/request-body";
 import { stringifyCustomHeaders, stringifyHeaderMappings, validateCustomHeaders, validateHeaderMappings } from "@/lib/gateway/custom-headers";
 import { stringifyRequestBodyOmit, validateRequestBodyOmit } from "@/lib/gateway/request-body-omit";
+import { stringifyAutoSyncExcludes, validateAutoSyncExcludes } from "@/lib/gateway/channel-sync-exclude";
 import { validatePeriodCycles, serializePeriodCycles } from "@/lib/gateway/period-cycles";
 import { normalizeMultiplierSchedules, parseMultiplierSchedules, validateMultiplierSchedules } from "@/lib/gateway/multiplier-schedule";
 import { serializeRetryStatusCodes } from "@/lib/gateway/upstream-error";
@@ -48,6 +49,8 @@ const createSchema = z.object({
   force_include_usage: z.boolean().optional(),
   // 参与上游模型定时同步；未开启的渠道不进定时同步集合
   auto_sync_models: z.boolean().optional(),
+  // 定时同步要跳过的上游模型 ID（支持 * 通配）；只影响定时任务，手动同步不读该字段
+  auto_sync_exclude: z.array(z.string()).max(50).nullable().optional(),
   ua_restrictions: z.string().max(20000).optional(),
   expires_at: z.string().max(32).nullable().optional(),
   time_restrictions: z.string().max(20000).optional(),
@@ -227,13 +230,15 @@ export async function POST(request: Request) {
   if (!requestBodyOmitResult.ok) return jsonError(requestBodyOmitResult.error, 400);
   const headerMappingsResult = validateHeaderMappings(parsed.data.header_mappings);
   if (!headerMappingsResult.ok) return jsonError(headerMappingsResult.error, 400);
+  const autoSyncExcludesResult = validateAutoSyncExcludes(parsed.data.auto_sync_exclude ?? []);
+  if (!autoSyncExcludesResult.ok) return jsonError(autoSyncExcludesResult.error, 400);
 
   const channelId = await gatewayDb.transaction(async (tx) => {
     const channelEnabled = parsed.data.enabled === false ? 0 : 1;
     const result = await tx
       .execute(
-        `INSERT INTO channels (name, base_url, api_key, supported_protocols, user_agent, proxy_url, enabled, weight, max_concurrency, timeout, quota_mode, quota_tokens, quota_requests, period_cycles, force_include_usage, ua_restrictions, expires_at, time_restrictions, custom_headers, request_body_omit, group_name, retry_status_codes, header_mappings, multiplier_schedules, created_by, api_key_private, auto_sync_models)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO channels (name, base_url, api_key, supported_protocols, user_agent, proxy_url, enabled, weight, max_concurrency, timeout, quota_mode, quota_tokens, quota_requests, period_cycles, force_include_usage, ua_restrictions, expires_at, time_restrictions, custom_headers, request_body_omit, group_name, retry_status_codes, header_mappings, multiplier_schedules, created_by, api_key_private, auto_sync_models, auto_sync_exclude)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           parsed.data.name,
           parsed.data.base_url,
@@ -262,6 +267,7 @@ export async function POST(request: Request) {
           guard.auth.user.id,
           parsed.data.api_key_private === true ? 1 : 0,
           parsed.data.auto_sync_models === true ? 1 : 0,
+          stringifyAutoSyncExcludes(autoSyncExcludesResult.patterns),
         ],
       );
 
