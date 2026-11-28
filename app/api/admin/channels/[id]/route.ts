@@ -40,6 +40,8 @@ const updateSchema = z.object({
   quota_requests: z.number().int().min(0).nullable().optional(),
   period_cycles: z.unknown().optional(),
   force_include_usage: z.boolean().optional(),
+  // 参与上游模型定时同步；不传保持原值
+  auto_sync_models: z.boolean().optional(),
   ua_restrictions: z.string().max(20000).optional(),
   expires_at: z.string().max(32).nullable().optional(),
   time_restrictions: z.string().max(20000).optional(),
@@ -250,6 +252,13 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     // 字段缺席保持原值；历史数据缺列或脏值按「双重限制」处理，与建表默认值一致
     quota_mode:
       parsed.data.quota_mode ?? normalizeChannelQuotaMode((existing as { quota_mode?: string | null }).quota_mode),
+    // 字段缺席保持原值；历史数据缺列按「不参与定时同步」处理
+    auto_sync_models:
+      parsed.data.auto_sync_models === undefined
+        ? (existing as { auto_sync_models?: number | null }).auto_sync_models === 1 ? 1 : 0
+        : parsed.data.auto_sync_models
+          ? 1
+          : 0,
     enabled: nextEnabled,
   };
 
@@ -271,7 +280,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       .execute(
         `UPDATE channels
          SET name = ?, base_url = ?, api_key = ?, supported_protocols = ?, user_agent = ?, proxy_url = ?, enabled = ?, weight = ?, max_concurrency = ?, timeout = ?,
-             quota_mode = ?, quota_tokens = ?, quota_requests = ?, period_cycles = ?, force_include_usage = ?, ua_restrictions = ?, expires_at = ?, time_restrictions = ?, custom_headers = ?, request_body_omit = ?, group_name = ?, retry_status_codes = ?, header_mappings = ?, multiplier_schedules = ?, api_key_private = ?, created_by = ?
+             quota_mode = ?, quota_tokens = ?, quota_requests = ?, period_cycles = ?, force_include_usage = ?, ua_restrictions = ?, expires_at = ?, time_restrictions = ?, custom_headers = ?, request_body_omit = ?, group_name = ?, retry_status_codes = ?, header_mappings = ?, multiplier_schedules = ?, api_key_private = ?, created_by = ?, auto_sync_models = ?
          WHERE id = ?`,
         [
           (merged as { name: string }).name,
@@ -304,6 +313,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
           (merged as { multiplier_schedules: string | null }).multiplier_schedules ?? null,
           nextPrivate,
           nextCreatedBy,
+          (merged as { auto_sync_models: number }).auto_sync_models,
           id,
         ],
       );

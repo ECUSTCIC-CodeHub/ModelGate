@@ -4,6 +4,7 @@ import {
   executeMissingModelSync,
   loadSyncableChannels,
   previewMissingModels,
+  type SyncableChannelRow,
 } from "@/lib/services/upstream-model-sync";
 
 // 固定 1 分钟检查一次「距上次运行是否已到设定间隔」：间隔与开关都在每一轮重新读设置，
@@ -21,10 +22,9 @@ type UpstreamSyncRoundSummary = {
   created: number;
 };
 
-// 单轮同步：只处理启用渠道，逐渠道「拉上游 -> 有缺失才写库」。单渠道失败只记录日志，
+// 单轮同步：只处理「参与定时同步」的启用渠道，逐渠道「拉上游 -> 有缺失才写库」。单渠道失败只记录日志，
 // 不影响其它渠道；模型创建与白名单写入由共享服务内部的串行队列与事务保证幂等。
-async function runUpstreamSyncRound(): Promise<UpstreamSyncRoundSummary> {
-  const channels = await loadSyncableChannels({ onlyEnabled: true });
+async function runUpstreamSyncRound(channels: SyncableChannelRow[]): Promise<UpstreamSyncRoundSummary> {
   let failedChannels = 0;
   let created = 0;
 
@@ -68,10 +68,16 @@ async function tick(): Promise<void> {
     const intervalMs = clampUpstreamSyncIntervalMinutes(settings.upstream_sync_interval_minutes) * 60_000;
     if (lastRunStartedAt > 0 && Date.now() - lastRunStartedAt < intervalMs) return;
 
+    // 只同步管理员在渠道里勾选「参与定时同步」的启用渠道；未指定的渠道不参与
+    const channels = await loadSyncableChannels({ onlyEnabled: true, autoSyncOnly: true });
+    // 没有可同步渠道的空轮不消耗间隔：管理员随后新开一个渠道时，下一分钟就能被同步，
+    // 不必等满一个完整间隔（最坏 24 小时）
+    if (channels.length === 0) return;
+
     // 记录「开始时间」而不是「成功时间」：某轮上游整体不可用时也按间隔退避，
     // 否则每轮都失败会退化成每分钟重试一遍所有渠道。
     lastRunStartedAt = Date.now();
-    const summary = await runUpstreamSyncRound();
+    const summary = await runUpstreamSyncRound(channels);
     if (summary.created > 0 || summary.failedChannels > 0) {
       console.log(`[upstream-sync] 本轮完成：${summary.channelCount} 个渠道，新建 ${summary.created} 个模型，失败 ${summary.failedChannels} 个渠道`);
     }

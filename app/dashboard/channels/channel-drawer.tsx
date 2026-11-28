@@ -309,6 +309,18 @@ export function ChannelDrawer({
               </p>
             </div>
             <div className="space-y-2 md:col-span-2">
+              <Label className="flex items-center gap-2">
+                <Checkbox
+                  checked={form.auto_sync_models}
+                  onCheckedChange={(next) => onFormChange({ auto_sync_models: next === true })}
+                />
+                参与定时同步
+              </Label>
+              <p className="text-xs text-[var(--color-foreground-muted)]">
+                开启后，系统设置里的「上游模型定时同步」会按设定间隔拉取该渠道上游 /models，自动创建本地缺失的模型（别名与真实模型同名），并写入开启「自动接收新模型」的用户组白名单。未开启或渠道禁用时不会自动同步。
+              </p>
+            </div>
+            <div className="space-y-2 md:col-span-2">
               <Label>User-Agent 限制</Label>
               <UaRestrictionsEditor
                 rules={jsonToRules(form.ua_restrictions)}

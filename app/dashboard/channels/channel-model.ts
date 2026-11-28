@@ -99,6 +99,7 @@ export type Channel = {
   quota_tokens: number | null;
   quota_requests: number | null;
   force_include_usage: number;
+  auto_sync_models: number;
   ua_restrictions: string;
   expires_at: string | null;
   time_restrictions: string;
@@ -151,6 +152,7 @@ export type ChannelForm = {
   quota_requests: string;
   period_cycles: PeriodCycleDraft[];
   force_include_usage: boolean;
+  auto_sync_models: boolean;
   ua_restrictions: string;
   expires_at: string;
   // 表单里存墙上时间的行，提交时按 time_restrictions_time_zone 换算成 UTC JSON；
@@ -283,6 +285,7 @@ export const initialChannelForm: ChannelForm = {
   quota_requests: "",
   period_cycles: [],
   force_include_usage: true,
+  auto_sync_models: false,
   ua_restrictions: "",
   expires_at: "",
   time_restrictions: [],

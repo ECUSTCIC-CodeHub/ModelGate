@@ -46,6 +46,8 @@ const createSchema = z.object({
   quota_requests: z.number().int().min(0).nullable().optional(),
   period_cycles: z.unknown().optional(),
   force_include_usage: z.boolean().optional(),
+  // 参与上游模型定时同步；未开启的渠道不进定时同步集合
+  auto_sync_models: z.boolean().optional(),
   ua_restrictions: z.string().max(20000).optional(),
   expires_at: z.string().max(32).nullable().optional(),
   time_restrictions: z.string().max(20000).optional(),
@@ -121,9 +123,12 @@ export async function GET(request: Request) {
   const guard = await ensureAdmin(request);
   if ("error" in guard) return guard.error;
 
+  // 设置页等处只需要渠道级字段时用 include_models=0，避免为几列信息扫描整张 models 表
+  const includeModels = new URL(request.url).searchParams.get("include_models") !== "0";
   const channels = await gatewayDb.query<Record<string, unknown> & { id: number }>("SELECT c.*, u.username AS created_by_username FROM channels c LEFT JOIN users u ON u.id = c.created_by WHERE c.deleted_at IS NULL ORDER BY c.id DESC");
-  const models = await gatewayDb
-    .query<ModelRow & { created_at: string }>(`SELECT ${MODEL_LIST_COLUMNS} FROM models WHERE deleted_at IS NULL ORDER BY id DESC`);
+  const models = includeModels
+    ? await gatewayDb.query<ModelRow & { created_at: string }>(`SELECT ${MODEL_LIST_COLUMNS} FROM models WHERE deleted_at IS NULL ORDER BY id DESC`)
+    : [];
 
   const grouped = new Map<number, typeof models>();
   for (const model of models) {
@@ -227,8 +232,8 @@ export async function POST(request: Request) {
     const channelEnabled = parsed.data.enabled === false ? 0 : 1;
     const result = await tx
       .execute(
-        `INSERT INTO channels (name, base_url, api_key, supported_protocols, user_agent, proxy_url, enabled, weight, max_concurrency, timeout, quota_mode, quota_tokens, quota_requests, period_cycles, force_include_usage, ua_restrictions, expires_at, time_restrictions, custom_headers, request_body_omit, group_name, retry_status_codes, header_mappings, multiplier_schedules, created_by, api_key_private)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO channels (name, base_url, api_key, supported_protocols, user_agent, proxy_url, enabled, weight, max_concurrency, timeout, quota_mode, quota_tokens, quota_requests, period_cycles, force_include_usage, ua_restrictions, expires_at, time_restrictions, custom_headers, request_body_omit, group_name, retry_status_codes, header_mappings, multiplier_schedules, created_by, api_key_private, auto_sync_models)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           parsed.data.name,
           parsed.data.base_url,
@@ -256,6 +261,7 @@ export async function POST(request: Request) {
           channelMultiplierSchedules,
           guard.auth.user.id,
           parsed.data.api_key_private === true ? 1 : 0,
+          parsed.data.auto_sync_models === true ? 1 : 0,
         ],
       );
 

@@ -786,8 +786,8 @@ POST /api/ollama/sk-gw-xxxxx/v1/chat/completions
 | ua_restrictions | string | 全站 User-Agent 限制规则 JSON 数组，留空或 `[]` 表示不限制（完整版功能，最长 20000 字符） |
 | log_retention_days | number | 请求日志（`logs`）与邮件发送日志（`email_send_log`）的保留天数，0 表示不清理（0-3650）；超过保留期的失败邮件记录会被自动删除，无法再经「重发失败邮件」补发 |
 | log_auto_cleanup_enabled | boolean | 是否启用**定时**自动清理，默认 `false`。关闭时保留天数不生效，只能用「立即清理」手动触发。设为 `true` 时合并后的保留天数必须大于 0，否则返回 400 |
-| upstream_sync_enabled | boolean | 是否开启上游模型定时同步，默认 `false`。开启后后台定时任务每轮对全部启用（未删除）渠道拉取上游 `/models`，把本地缺失的模型自动创建（`alias` 与 `real_model` 同名），并写入开启「自动接收新模型」且已启用、未删除的用户组白名单；单渠道失败只记录服务端日志，不影响其它渠道与后续轮次。定时任务在网关进程内运行，按项目的单实例部署前提设计 |
-| upstream_sync_interval_minutes | int | 定时同步间隔（分钟，10-1440，默认 60）。任务每分钟检查一次「距上次运行是否已到间隔」，每轮开始前重读设置，因此开关与间隔保存后下一轮即生效；关闭开关时不执行自动同步。网关进程启动后的首轮不等待间隔；关闭后再开启时按上次运行时间节流 |
+| upstream_sync_enabled | boolean | 是否开启上游模型定时同步，默认 `false`。开启后后台定时任务每轮对**启用且开启「参与定时同步」（`auto_sync_models=1`）**的渠道拉取上游 `/models`，把本地缺失的模型自动创建（`alias` 与 `real_model` 同名），并写入开启「自动接收新模型」且已启用、未删除的用户组白名单；单渠道失败只记录服务端日志，不影响其它渠道与后续轮次。没有符合条件的渠道时本轮不执行。定时任务在网关进程内运行，按项目的单实例部署前提设计 |
+| upstream_sync_interval_minutes | int | 定时同步间隔（分钟，10-1440，默认 60）。任务每分钟检查一次「距上次运行是否已到间隔」，每轮开始前重读设置，因此开关与间隔保存后下一轮即生效；关闭开关时不执行自动同步。网关进程启动后的首轮不等待间隔；关闭后再开启时按上次运行时间节流。哪些渠道参与由各渠道的 `auto_sync_models` 决定 |
 | request_size_limit_enabled | boolean | 是否限制网关推理接口的请求体大小，默认 true。开启时上限 50MB，超限返回 413；关闭后不限制。该键默认不落库，首次保存后才写入 |
 | model_status_light_1_hours | int | 模型列表成功率状态灯配置项 1 的统计时长（小时，1-168，默认 1） |
 | model_status_light_2_hours | int | 模型列表成功率状态灯配置项 2 的统计时长（小时，1-168，默认 2） |
@@ -1701,6 +1701,8 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 
 > 每个渠道额外返回 `multiplier_schedule_list`，为 `multiplier_schedules` 解析后的对象数组（字段同「分时倍率」一节，非法档位已被过滤）。管理端的模型列表要展示「此刻生效倍率」，必须知道所属渠道那一层配了什么，解析结果随列表下发可免得前端各写一遍。
 
+> 支持 `?include_models=0` 只返回渠道级字段，此时每个渠道的 `models` 为空数组，用于只需要渠道状态的后台页面（如系统设置里的定时同步范围展示）。
+
 **响应 (200):**
 ```json
 {
@@ -1716,6 +1718,7 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
       ],
       "user_agent": "OpenAI/JS 6.39.0",
       "enabled": 1,
+      "auto_sync_models": 0,
       "weight": 1,
       "max_concurrency": 64,
       "timeout": 60,
@@ -1769,6 +1772,7 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
     { "seconds": 86400, "quota_tokens": 500000, "quota_requests": null }
   ],
   "force_include_usage": true,
+  "auto_sync_models": false,
   "multiplier_schedules": [
     { "days": [1, 2, 3, 4, 5], "start": "00:00", "end": "08:00", "token_multiplier": 0.5, "request_multiplier": null }
   ],
@@ -1815,6 +1819,7 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 | period_cycles | object[] | 否 | [] | 多档重置周期，见「多档重置周期」一节；为空数组表示清空已有档位（仅完整版）；仅 `quota_mode` 为 `independent` / `dual` 时参与判定 |
 | multiplier_schedules | object[] | 否 | [] | 渠道级分时倍率，见「分时倍率」一节，对该渠道下所有模型生效，模型自己也配了分时档位时以模型为准（渠道档只补模型留空的维度）；为空数组表示不配置（仅完整版） |
 | force_include_usage | bool | 否 | true | 流式请求时向上游发送 `stream_options.include_usage`，设为 false 可兼容不支持该参数的上游（如微软） |
+| auto_sync_models | bool | 否 | false | 参与上游模型定时同步：开启后系统设置里的定时任务会按间隔拉取该渠道上游 `/models`，自动创建本地缺失的模型（别名与真实模型同名）并写入自动接收白名单；未开启或渠道禁用时不参与。设置页的「立即同步一次」同样只处理开启该开关的启用渠道 |
 | request_body_omit | array\|null | 否 | null | 渠道级请求体字段剔除列表，字符串数组，元素为要从上游请求体中删除的**顶层**字段名（如 `["metadata"]`）。发往该渠道上游的所有请求都会先删除这些字段，用于兼容不接受特定字段的上游（如智谱不接受 `metadata`）。最多 16 项，单个字段名最长 64 字符且须为 `[A-Za-z_][A-Za-z0-9_]*` 形态的顶层字段名（不支持 `a.b`、`a[0]` 这类嵌套路径写法）；重复项自动去重，空字符串项被忽略。`model`、`messages`、`input`、`contents`、`prompt`、`system`、`stream` 承载请求语义，不允许剔除。留空或 null 表示不剔除。读取时容错：脏数据或含非法项时整份退回「不剔除」。`other` 通用转发路径请求体原样转发，该配置对其不生效 |
 | header_mappings | object[]\|null | 否 | null | 渠道级请求头映射，元素形如 `{"from":"x-session-id","to":"X-Opencode-Session"}`，表示把客户端请求里的 `from` 头**改名**后以 `to` 发往该渠道上游，值始终取自客户端。用于不同客户端与上游对同一语义使用不同头名的场景（如客户端的 `X-Session-Id` 映射成上游要的 `X-Opencode-Session`）。最多 10 项；两端名称须为 HTTP token 字符、最长 128 字符，且至少一端需带连字符（两端都不带时大概率是把源与目标写反了，写反会表现为「配了不生效」）；`to` 不允许是 `Authorization`、`X-Api-Key`、`Host`、`Content-Type`、`User-Agent` 等网关托管头，也不允许是 `X-Forwarded-For`、`X-Real-IP`、`X-Forwarded-Host`、`Forwarded`、`CF-Connecting-IP`、`X-Original-URL`、`Sec-Fetch-*` 这类转发链元数据（与 `custom_headers` 同一份黑名单），`to` 大小写不敏感地不允许重复。客户端未携带 `from`、或携带的 `from` 值为空时不下发 `to`，网关不会凭空造值。生效路径：标准转发（`chat_completions` / `responses` / `embeddings` / `images` / `anthropic_messages`）、`/api/v1/images/edits`、`other` 透传。优先级低于托管字段，高于 `custom_headers`；`other` 透传路径下会覆盖客户端的同名透传值。模型测试与模型列表探测不携带客户端请求，故不生效。读取时容错：脏数据逐项丢弃，非法项不影响其余项 |
 | models | array | 否 | [] | 初始模型列表 |
@@ -1849,7 +1854,7 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 > 无添加人渠道指 `created_by` 为空，或其指向的用户已被删除、停用或不再是管理员（渠道不会因此被永久冻结，任意管理员可接管）。无添加人的私有渠道由本次修改者接管为新的添加人。公共渠道的 `created_by` 不会因为添加人失效而被清空，归属信息保留。开启 `api_key_private` 后，非添加人不能修改该渠道的 `base_url` 与 `proxy_url`（否则可把地址指向自己的服务器再借密钥读取接口取出密钥），违反时返回 403。
 
 
-**请求体:** 与 POST 相同，所有字段均为可选。`force_include_usage` 变更对后续新请求立即生效，不影响已建立的连接。`proxy_url` 传空字符串可清空代理配置。`custom_headers` 字段缺席时保持原值，传 `{}` 或 `null` 整份清空（与其它可清空字段一致）。`header_mappings` 字段缺席时保持原值，传 `[]` 或 `null` 整份清空。`request_body_omit` 字段缺席时保持原值，传 `[]` 或 `null` 清空剔除配置。`period_cycles` 字段缺席时保持原值，传 `[]` 清空所有周期档。`multiplier_schedules` 字段缺席时保持原值，传 `[]` 或 `null` 清空渠道级分时倍率。
+**请求体:** 与 POST 相同，所有字段均为可选。`force_include_usage` 变更对后续新请求立即生效，不影响已建立的连接。`auto_sync_models` 字段缺席保持原值，切换后下一轮定时同步即按新范围执行。`proxy_url` 传空字符串可清空代理配置。`custom_headers` 字段缺席时保持原值，传 `{}` 或 `null` 整份清空（与其它可清空字段一致）。`header_mappings` 字段缺席时保持原值，传 `[]` 或 `null` 整份清空。`request_body_omit` 字段缺席时保持原值，传 `[]` 或 `null` 清空剔除配置。`period_cycles` 字段缺席时保持原值，传 `[]` 清空所有周期档。`multiplier_schedules` 字段缺席时保持原值，传 `[]` 或 `null` 清空渠道级分时倍率。
 
 **模型同步:**
 
@@ -2160,7 +2165,7 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 
 **认证:** 管理员，仅限 Web 会话
 
-> 定时任务在 `upstream_sync_enabled` 开启时执行同一套逻辑，但只覆盖启用渠道；本接口用于手动全量或指定渠道触发。
+> 定时任务在 `upstream_sync_enabled` 开启时执行同一套逻辑，但只覆盖**启用且开启「参与定时同步」（`auto_sync_models=1`）**的渠道；本接口用于手动全量、指定渠道或按同一范围触发（`designated_only`）。
 >
 > 探测使用各渠道自身配置的 `base_url`、`api_key`、`user_agent`、`proxy_url`、`custom_headers`，请求体不需要也不接受这些字段（避免密钥回传）。
 >
@@ -2176,10 +2181,17 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 { "dry_run": false, "channel_ids": [2, 5], "is_public": false }
 ```
 
+按定时同步范围触发（只处理启用且开启 `auto_sync_models` 的渠道）：
+
+```json
+{ "dry_run": false, "designated_only": true }
+```
+
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 |:---|:---|:---|:---|:---|
 | dry_run | boolean | 否 | true | true 只返回各渠道缺失项，不写库；false 按缺失项创建模型并写入白名单 |
 | channel_ids | int[] | 否 | 全部启用渠道 | 限定要同步的渠道，1-500 个；**显式传空数组返回 400**（不会退化成「全部」）。指定的渠道即使已禁用也会被同步，此时新建模型为禁用态 |
+| designated_only | boolean | 否 | false | 只同步启用且开启「参与定时同步」（`auto_sync_models=1`）的渠道，与 `channel_ids` 互斥（同时传返回 400）；没有任何符合条件的渠道时返回 404 |
 | is_public | boolean | 否 | 系统设置 `default_model_is_public` | 覆盖新建模型的可见性 |
 
 **预览响应 (200):**
@@ -2280,8 +2292,8 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 
 | 状态码 | 说明 |
 |:---|:---|
-| 400 | 请求参数不正确 / 请选择要同步的渠道（显式传空数组） |
-| 404 | 没有可同步的渠道（`channel_ids` 指定的渠道都不存在或已删除，或没有任何启用渠道） |
+| 400 | 请求参数不正确 / 请选择要同步的渠道（显式传空数组）/ 不能同时指定 `channel_ids` 与 `designated_only` |
+| 404 | 没有可同步的渠道（`channel_ids` 指定的渠道都不存在或已删除，或没有任何启用渠道）；`designated_only` 时为「没有参与定时同步的渠道」（没有启用且开启该开关的渠道） |
 
 ---
 

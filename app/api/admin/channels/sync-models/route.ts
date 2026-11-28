@@ -10,6 +10,8 @@ const bodySchema = z.object({
   dry_run: z.boolean().optional().default(true),
   // 限定渠道；缺省表示全部启用渠道。显式空数组按参数不正确处理（一个渠道都没选）
   channel_ids: z.array(z.number().int().positive()).max(500).optional(),
+  // 只同步渠道中开启「参与定时同步」（auto_sync_models=1）的启用渠道；与 channel_ids 互斥
+  designated_only: z.boolean().optional(),
   // 覆盖新建模型的可见性；缺省沿用系统设置 default_model_is_public
   is_public: z.boolean().optional(),
 });
@@ -38,13 +40,20 @@ export async function POST(request: Request) {
   if (parsed.data.channel_ids && parsed.data.channel_ids.length === 0) {
     return jsonError("请选择要同步的渠道", 400);
   }
+  if (parsed.data.designated_only && parsed.data.channel_ids && parsed.data.channel_ids.length > 0) {
+    return jsonError("不能同时指定 channel_ids 与 designated_only", 400);
+  }
 
-  const channels = await loadSyncableChannels(
-    parsed.data.channel_ids && parsed.data.channel_ids.length > 0
-      ? { channelIds: parsed.data.channel_ids }
-      : { onlyEnabled: true },
-  );
-  if (channels.length === 0) return jsonError("没有可同步的渠道", 404);
+  const channels = parsed.data.designated_only
+    ? await loadSyncableChannels({ onlyEnabled: true, autoSyncOnly: true })
+    : await loadSyncableChannels(
+      parsed.data.channel_ids && parsed.data.channel_ids.length > 0
+        ? { channelIds: parsed.data.channel_ids }
+        : { onlyEnabled: true },
+    );
+  if (channels.length === 0) {
+    return jsonError(parsed.data.designated_only ? "没有参与定时同步的渠道" : "没有可同步的渠道", 404);
+  }
 
   const results: ChannelSyncResult[] = [];
   let totalCreated = 0;

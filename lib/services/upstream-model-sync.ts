@@ -22,13 +22,15 @@ export type SyncableChannelRow = {
 
 export const SYNCABLE_CHANNEL_COLUMNS = "id, name, base_url, api_key, user_agent, proxy_url, custom_headers, supported_protocols, enabled";
 
-// 批量同步与定时任务共用的渠道加载：onlyEnabled 只取启用渠道；指定 ids 时按 ids 精确加载（含禁用渠道）
+// 批量同步与定时任务共用的渠道加载：onlyEnabled 只取启用渠道；autoSyncOnly 只取参与定时同步的渠道；
+// 指定 ids 时按 ids 精确加载（含禁用渠道）
 export async function loadSyncableChannels(
-  options: { channelIds?: number[]; onlyEnabled?: boolean } = {},
+  options: { channelIds?: number[]; onlyEnabled?: boolean; autoSyncOnly?: boolean } = {},
 ): Promise<SyncableChannelRow[]> {
   const conditions = ["deleted_at IS NULL"];
   const params: number[] = [];
   if (options.onlyEnabled) conditions.push("enabled = 1");
+  if (options.autoSyncOnly) conditions.push("auto_sync_models = 1");
   if (options.channelIds) {
     // 显式空数组表示「一个渠道都不选」，不能落回「未指定 = 全部」
     if (options.channelIds.length === 0) return [];
