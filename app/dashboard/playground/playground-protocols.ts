@@ -1,4 +1,4 @@
-import { PLAYGROUND_ENDPOINT, type PlaygroundConfig, type PlaygroundMessage, type PlaygroundProtocol } from "./playground-model";
+import { PLAYGROUND_ENDPOINT, PLAYGROUND_NUMERIC_LIMITS, PLAYGROUND_PARAM_SUPPORT, type PlaygroundConfig, type PlaygroundMessage, type PlaygroundProtocol } from "./playground-model";
 
 // 操练场直接把请求交给网关，所以每种协议只负责两件事：
 // 「按该协议拼请求体」和「按该协议读回复」。协议差异留在这里，不渗进对话界面。
@@ -24,19 +24,39 @@ type ChatPart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string } };
 
-function clampNumber(value: number, min: number, max: number) {
-  if (!Number.isFinite(value)) return min;
+// 采样参数是可选的：关掉开关的字段根本不进请求体。
+// 只有「开了但值非法」才用边界值兜底，避免把一个明显越界的数字原样发给上游。
+function optionalNumber(value: number | null, min: number, max: number): number | undefined {
+  if (value === null || !Number.isFinite(value)) return undefined;
   return Math.min(max, Math.max(min, value));
 }
 
 function baseParams(config: PlaygroundConfig) {
   const params: Record<string, unknown> = {};
-  params.temperature = clampNumber(config.temperature, 0, 2);
-  params.top_p = clampNumber(config.topP, 0, 1);
-  const seed = config.seed.trim();
-  if (seed !== "") {
-    const value = Number(seed);
-    if (Number.isInteger(value) && value >= 0) params.seed = value;
+  const support = PLAYGROUND_PARAM_SUPPORT;
+  const protocol = config.protocol;
+  if (support.temperature[protocol]) {
+    const temperature = optionalNumber(config.temperature, PLAYGROUND_NUMERIC_LIMITS.temperature.min, PLAYGROUND_NUMERIC_LIMITS.temperature.max);
+    if (temperature !== undefined) params.temperature = temperature;
+  }
+  if (support.topP[protocol]) {
+    const topP = optionalNumber(config.topP, PLAYGROUND_NUMERIC_LIMITS.topP.min, PLAYGROUND_NUMERIC_LIMITS.topP.max);
+    if (topP !== undefined) params.top_p = topP;
+  }
+  if (support.frequencyPenalty[protocol]) {
+    const frequencyPenalty = optionalNumber(config.frequencyPenalty, PLAYGROUND_NUMERIC_LIMITS.frequencyPenalty.min, PLAYGROUND_NUMERIC_LIMITS.frequencyPenalty.max);
+    if (frequencyPenalty !== undefined) params.frequency_penalty = frequencyPenalty;
+  }
+  if (support.presencePenalty[protocol]) {
+    const presencePenalty = optionalNumber(config.presencePenalty, PLAYGROUND_NUMERIC_LIMITS.presencePenalty.min, PLAYGROUND_NUMERIC_LIMITS.presencePenalty.max);
+    if (presencePenalty !== undefined) params.presence_penalty = presencePenalty;
+  }
+  if (support.seed[protocol]) {
+    const seed = config.seed.trim();
+    if (seed !== "") {
+      const value = Number(seed);
+      if (Number.isInteger(value) && value >= PLAYGROUND_NUMERIC_LIMITS.seed.min && value <= PLAYGROUND_NUMERIC_LIMITS.seed.max) params.seed = value;
+    }
   }
   return params;
 }
@@ -76,7 +96,10 @@ export function buildPlaygroundRequest(
 ): PlaygroundRequest {
   const url = PLAYGROUND_ENDPOINT[config.protocol];
   const params = baseParams(config);
-  const maxTokens = clampNumber(config.maxTokens, 1, 131072);
+  // max_tokens 的字段名各协议不同，所以不进 baseParams，但仍以同一张支持表为准
+  const maxTokens = PLAYGROUND_PARAM_SUPPORT.maxTokens[config.protocol]
+    ? optionalNumber(config.maxTokens, PLAYGROUND_NUMERIC_LIMITS.maxTokens.min, PLAYGROUND_NUMERIC_LIMITS.maxTokens.max)
+    : undefined;
 
   if (config.protocol === "chat_completions") {
     const history = toChatMessages(messages, config);
@@ -94,9 +117,9 @@ export function buildPlaygroundRequest(
       ...params,
       model: config.model,
       messages: history,
-      max_tokens: maxTokens,
       stream: config.stream,
     };
+    if (maxTokens !== undefined) body.max_tokens = maxTokens;
     if (config.stream) body.stream_options = { include_usage: true };
     return { url, body };
   }
@@ -120,15 +143,14 @@ export function buildPlaygroundRequest(
         lastItem.content = parts;
       }
     }
-    // Responses 协议没有 seed 语义，传下去只会被上游忽略；top_p 网关支持，照常下发
-    const rest: Record<string, unknown> = { temperature: params.temperature, top_p: params.top_p };
+    // baseParams 已按协议过滤掉该协议不生效的字段，这里不再单独判断
     const body: Record<string, unknown> = {
-      ...rest,
+      ...params,
       model: config.model,
       input,
-      max_output_tokens: maxTokens,
       stream: config.stream,
     };
+    if (maxTokens !== undefined) body.max_output_tokens = maxTokens;
     if (instructions) body.instructions = instructions;
     if (config.stream) body.stream_options = { include_usage: true };
     return { url, body };
@@ -146,15 +168,14 @@ export function buildPlaygroundRequest(
         : message.content,
     });
   }
-  const rest: Record<string, unknown> = { temperature: params.temperature, top_p: params.top_p };
   const body: Record<string, unknown> = {
-    ...rest,
+    ...params,
     model: config.model,
     messages: history,
-    max_tokens: maxTokens,
     stream: config.stream,
   };
   if (config.systemPrompt.trim()) body.system = config.systemPrompt.trim();
+  if (maxTokens !== undefined) body.max_tokens = maxTokens;
   return { url, body };
 }
 

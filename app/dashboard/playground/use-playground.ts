@@ -1,15 +1,17 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   PLAYGROUND_DEFAULTS,
   PLAYGROUND_NUMERIC_LIMITS,
-  clampPlaygroundNumber,
+  PLAYGROUND_PARAM_FIELDS,
   protocolForModel,
   type PlaygroundConfig,
+  type PlaygroundDraftKey,
   type PlaygroundKey,
   type PlaygroundMessage,
   type PlaygroundModel,
+  type PlaygroundToggleKey,
 } from "./playground-model";
 import { loadPlaygroundConfig, savePlaygroundConfig } from "./playground-config";
 import { fetchPlaygroundPreflight, fetchPlaygroundSession } from "./playground-api";
@@ -179,14 +181,45 @@ export function usePlayground() {
     setConfig((current) => ({ ...current, ...patch }));
   }
 
-  function setNumeric(key: "temperature" | "topP" | "maxTokens", value: number) {
-    const limit = PLAYGROUND_NUMERIC_LIMITS[key];
-    setConfig((current) => ({ ...current, [key]: clampPlaygroundNumber(value, limit.min, limit.max, limit.step) }));
+  // 草稿值永远保存，开启中的字段同步更新实际下发值，这样拖动滑杆时不至于每一下都动开关状态。
+  // 这里只钳区间：滑杆的 step 只是好拖，输入框允许任意合法小数（0.75 不能被吸附成 0.8）；
+  // 整数型字段（step >= 1）仍取整。
+  function setNumber(draftKey: PlaygroundDraftKey, value: number) {
+    const field = PLAYGROUND_PARAM_FIELDS.find((item) => item.draftKey === draftKey);
+    if (!field) return;
+    const limit = PLAYGROUND_NUMERIC_LIMITS[field.key];
+    if (!Number.isFinite(value)) return;
+    const clamped = Math.min(limit.max, Math.max(limit.min, value));
+    const next = limit.step >= 1 ? Math.round(clamped) : Number(clamped.toFixed(6));
+    setConfig((current) => ({
+      ...current,
+      [draftKey]: next,
+      ...(current[field.key] !== null ? { [field.key]: next } : {}),
+    }));
   }
 
+  // seed 是字符串：非空即开启，关掉时指针清空、草稿保留
+  function toggleParam(key: PlaygroundToggleKey, enabled: boolean) {
+    if (key === "seed") {
+      // seed 的草稿为空时给一个确定值，否则「开启但没值」等于没开；草稿同步写回，
+      // 免得用户关掉再打开时看到的值和输入框里的不一致
+      setConfig((current) => {
+        const next = enabled ? current.seedDraft || "42" : "";
+        return { ...current, seed: next, seedDraft: enabled ? next : current.seedDraft };
+      });
+      return;
+    }
+    const field = PLAYGROUND_PARAM_FIELDS.find((item) => item.key === key);
+    if (!field) return;
+    setConfig((current) => ({ ...current, [key]: enabled ? current[field.draftKey] : null }));
+  }
+
+  // seed 按 32 位整数上限截断，否则用户填 10 位数会原样发给上游换回 400
   function setSeed(value: string) {
-    const digits = value.replace(/[^\d]/g, "").slice(0, 10);
-    setConfig((current) => ({ ...current, seed: digits }));
+    const limit = PLAYGROUND_NUMERIC_LIMITS.seed;
+    const digits = value.replace(/[^\d]/g, "").slice(0, String(limit.max).length);
+    const clamped = digits === "" ? "" : String(Math.min(Number(digits), limit.max));
+    setConfig((current) => ({ ...current, seed: clamped, seedDraft: clamped }));
   }
 
   function addImage(url: string) {
@@ -406,12 +439,12 @@ export function usePlayground() {
     retrying: running,
     setConfig: updateConfig,
     setDraft,
-    setNumeric,
+    setNumber,
     setNotice,
     setSeed,
     stop,
+    toggleParam,
     updateConfig,
   };
 }
 
-export type PlaygroundController = ReturnType<typeof usePlayground>;

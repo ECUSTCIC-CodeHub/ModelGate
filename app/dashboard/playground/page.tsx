@@ -8,7 +8,7 @@ import { useAuthProfile } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { getCachedProfile, ensureLoggedIn } from "@/lib/auth/client-auth";
-import { PLAYGROUND_ENDPOINT } from "./playground-model";
+import { PLAYGROUND_ENDPOINT, PLAYGROUND_PARAM_FIELDS, PLAYGROUND_PARAM_SUPPORT } from "./playground-model";
 import { buildPlaygroundRequest } from "./playground-protocols";
 import { PlaygroundComposer } from "./playground-composer";
 import { PlaygroundImagesField } from "./playground-images-field";
@@ -79,6 +79,16 @@ export default function PlaygroundPage() {
       )
     : ["chat_completions"];
 
+  // 摘要只说当前协议下真正会下发的项，全部关闭就写「默认」；
+  // 开了但当前协议不支持的项不算数，否则折叠状态下会让人以为参数正在生效
+  const parameterSummary = useMemo(() => {
+    const labels = PLAYGROUND_PARAM_FIELDS.filter(
+      (field) => config[field.key] !== null && PLAYGROUND_PARAM_SUPPORT[field.key][config.protocol],
+    ).map((field) => field.label);
+    if (config.seed !== "" && PLAYGROUND_PARAM_SUPPORT.seed[config.protocol]) labels.push("Seed");
+    return labels.length === 0 ? "默认" : labels.join(" · ");
+  }, [config]);
+
   return (
     <DashboardShell
       role={role}
@@ -118,7 +128,7 @@ export default function PlaygroundPage() {
                 <SlidersHorizontal className="size-3.5" />
                 采样参数
                 <span className="ml-auto font-mono text-[11px] text-[var(--color-foreground-subtle)]">
-                  T{config.temperature} · P{config.topP}
+                  {parameterSummary}
                 </span>
               </Button>
               {paramsOpen ? (
@@ -128,6 +138,9 @@ export default function PlaygroundPage() {
                     disabled={running}
                     protocols={protocolOptions}
                     onPatch={(patch) => playground.updateConfig(patch)}
+                    onSetNumber={(key, value) => playground.setNumber(key, value)}
+                    onSetSeed={(value) => playground.setSeed(value)}
+                    onToggleParam={(key, enabled) => playground.toggleParam(key, enabled)}
                   />
                 </div>
               ) : null}
