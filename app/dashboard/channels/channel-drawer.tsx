@@ -329,7 +329,7 @@ export function ChannelDrawer({
                 onChange={(e) => onFormChange({ auto_sync_exclude: e.target.value })}
               />
               <p className="text-xs text-[var(--color-foreground-muted)]">
-                只对定时任务生效：命中的上游模型不会被自动创建（支持 * 通配、忽略大小写，最多 50 条、单条最长 255 字符）；留空表示不排除。手动同步与模型管理不受该名单影响。
+                命中的上游模型不会被同步创建（定时任务、单渠道/批量同步与「立即同步一次」都会跳过）；支持 * 通配、忽略大小写，最多 50 条、单条最长 255 字符；留空表示不排除。「上游模型」选择器与模型管理不受影响，仍可手动添加。
               </p>
             </div>
             <div className="space-y-2 md:col-span-2">

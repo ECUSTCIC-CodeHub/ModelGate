@@ -7,6 +7,7 @@ import { disableExpiredModels } from "@/lib/gateway/model-expiry";
 import { syncAutoWhitelistAliases } from "@/lib/services/model-whitelist-sync";
 import { diffMissingModels } from "@/lib/services/model-cleanup";
 import { createSerialQueue } from "@/lib/shared/async-queue";
+import { isAutoSyncExcluded, parseAutoSyncExcludesResult } from "@/lib/gateway/channel-sync-exclude";
 
 export type SyncableChannelRow = {
   id: number;
@@ -50,7 +51,10 @@ export type MissingModelsPreview = {
   channel_name: string;
   upstream_count: number;
   local_count: number;
+  // 已排除 auto_sync_exclude 命中项后的缺失列表
   missing: string[];
+  // 因排除名单被过滤掉的缺失项数量（missing 为前扣除）
+  excluded_count: number;
 };
 
 // 同步执行结果：models 为新创建的模型行
@@ -72,7 +76,25 @@ const NO_CREATED: { ids: number[]; whitelist: { aliases: string[]; groups: numbe
 const enqueueCreate = createSerialQueue();
 
 // 拉取上游并对比本地，返回缺失项概览；不写库。
-export async function previewMissingModels(channel: SyncableChannelRow): Promise<MissingModelsPreview & { error?: string }> {
+// 渠道的自动同步排除名单在本层统一过滤：定时任务、单渠道同步、批量接口与「立即同步一次」
+// 都走这里，避免各入口行为不一致；排除名单损坏时按错误返回（fail-closed），不静默建模型。
+export async function previewMissingModels(
+  channel: SyncableChannelRow,
+): Promise<MissingModelsPreview & { error?: string; error_status?: number }> {
+  const excludeConfig = parseAutoSyncExcludesResult(channel.auto_sync_exclude);
+  if (excludeConfig.dirty) {
+    return {
+      channel_id: channel.id,
+      channel_name: channel.name,
+      upstream_count: 0,
+      local_count: 0,
+      missing: [],
+      excluded_count: 0,
+      error: "渠道的自动同步排除名单无法解析，请先修正或清空该字段",
+      error_status: 400,
+    };
+  }
+
   const upstream = await fetchUpstreamModelIds({
     baseUrl: channel.base_url,
     apiKey: channel.api_key,
@@ -80,7 +102,7 @@ export async function previewMissingModels(channel: SyncableChannelRow): Promise
     proxyUrl: channel.proxy_url,
     customHeaders: parseCustomHeaders(channel.custom_headers),
   });
-  if (!upstream.ok) return { channel_id: channel.id, channel_name: channel.name, upstream_count: 0, local_count: 0, missing: [], error: upstream.message };
+  if (!upstream.ok) return { channel_id: channel.id, channel_name: channel.name, upstream_count: 0, local_count: 0, missing: [], excluded_count: 0, error: upstream.message };
 
   // 上游返回 `*` 时忽略整条：它对应网关的通配兜底模型，自动创建等于放开任意模型选路，
   // 且留在缺失项里会让每轮同步都判定「有缺失」却永远建不出来
@@ -89,12 +111,15 @@ export async function previewMissingModels(channel: SyncableChannelRow): Promise
     "SELECT alias, real_model FROM models WHERE channel_id = ? AND deleted_at IS NULL",
     [channel.id],
   );
+  const missingBeforeExclude = diffMissingModels(localModels, upstreamIds);
+  const missing = missingBeforeExclude.filter((id) => !isAutoSyncExcluded(id, excludeConfig.patterns));
   return {
     channel_id: channel.id,
     channel_name: channel.name,
     upstream_count: upstreamIds.length,
     local_count: localModels.length,
-    missing: diffMissingModels(localModels, upstreamIds),
+    missing,
+    excluded_count: missingBeforeExclude.length - missing.length,
   };
 }
 

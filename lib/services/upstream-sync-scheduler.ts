@@ -1,6 +1,6 @@
 import { getGatewaySettings } from "@/lib/core/settings";
 import { clampUpstreamSyncIntervalMinutes } from "@/lib/shared/utils";
-import { isAutoSyncExcluded, parseAutoSyncExcludesResult } from "@/lib/gateway/channel-sync-exclude";
+import { parseAutoSyncExcludesResult } from "@/lib/gateway/channel-sync-exclude";
 import {
   executeMissingModelSync,
   loadSyncableChannels,
@@ -36,19 +36,10 @@ async function runUpstreamSyncRound(channels: SyncableChannelRow[]): Promise<Ups
 
   for (const channel of channels) {
     try {
-      const preview = await previewMissingModels(channel);
-      if (preview.error) {
-        failedChannels += 1;
-        console.error(`[upstream-sync] 渠道 ${channel.id}（${channel.name}）拉取上游模型失败：${preview.error}`);
-        continue;
-      }
-      if (preview.missing.length === 0) continue;
-
-      // 渠道级排除名单只作用于定时任务：命中的上游模型既不预览也不创建，
-      // 管理员需要它们时可在手动同步或模型管理里显式创建
+      // 排除名单损坏时先跳过并告警（fail-closed）；预览层也会做一次同样的判定，
+      // 这里提前拦截是为了同一份异常名单只打一次日志，而不是每轮都重复
       const excludeConfig = parseAutoSyncExcludesResult(channel.auto_sync_exclude);
       if (excludeConfig.dirty) {
-        // fail-closed：名单存坏了就跳过该渠道，避免把管理员本想排除的模型建出来
         skippedChannels += 1;
         const key = `${channel.id}:${channel.auto_sync_exclude}`;
         if (!reportedDirtyExcludes.has(key)) {
@@ -57,10 +48,17 @@ async function runUpstreamSyncRound(channels: SyncableChannelRow[]): Promise<Ups
         }
         continue;
       }
-      const missing = preview.missing.filter((id) => !isAutoSyncExcluded(id, excludeConfig.patterns));
-      if (missing.length === 0) continue;
 
-      const result = await executeMissingModelSync(channel, missing, { loadModels: false });
+      const preview = await previewMissingModels(channel);
+      if (preview.error) {
+        failedChannels += 1;
+        console.error(`[upstream-sync] 渠道 ${channel.id}（${channel.name}）拉取上游模型失败：${preview.error}`);
+        continue;
+      }
+      // preview.missing 已在共享层按渠道排除名单过滤
+      if (preview.missing.length === 0) continue;
+
+      const result = await executeMissingModelSync(channel, preview.missing, { loadModels: false });
       if (!result) continue;
       created += result.created;
       console.log(`[upstream-sync] 渠道 ${channel.id}（${channel.name}）新建 ${result.created} 个模型，写入 ${result.whitelisted_groups} 个用户组白名单`);

@@ -36,16 +36,18 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   }
 
   const preview = await previewMissingModels(channel);
-  if (preview.error) return jsonError(preview.error, 502);
+  if (preview.error) return jsonError(preview.error, preview.error_status ?? 502);
 
   if (parsed.data.dry_run) {
     return jsonOk({
       message:
         preview.missing.length > 0
           ? `上游发现 ${preview.missing.length} 个本地尚未创建的模型。`
-          : preview.upstream_count === 0
-            ? "上游只返回了被忽略的通配别名，无需同步。"
-            : "上游模型均已在本地创建，无需同步。",
+          : preview.excluded_count > 0
+            ? `上游缺失的 ${preview.excluded_count} 个模型已被自动同步排除名单过滤。`
+            : preview.upstream_count === 0
+              ? "上游只返回了被忽略的通配别名，无需同步。"
+              : "上游模型均已在本地创建，无需同步。",
       data: preview,
     });
   }

@@ -24,6 +24,7 @@ type ChannelSyncResult = {
   upstream_count?: number;
   local_count?: number;
   missing?: string[];
+  excluded_count?: number;
   created?: number;
   whitelisted_groups?: number;
 };
@@ -66,10 +67,13 @@ export async function POST(request: Request) {
         continue;
       }
 
-      // 上游只返回被忽略的 `*` 时 upstream_count 为 0，不能笼统说「与本地一致」
+      // 上游只返回被忽略的 `*` 时 upstream_count 为 0，不能笼统说「与本地一致」；
+      // 缺失项可能全部被渠道排除名单过滤，同样要如实说明，而不是报「一致」
       const consistentMessage = preview.upstream_count === 0
         ? "上游只返回了被忽略的通配别名，无需同步。"
-        : "上游模型与本地一致。";
+        : preview.excluded_count > 0
+          ? `上游缺失的 ${preview.excluded_count} 个模型已被自动同步排除名单过滤。`
+          : "上游模型与本地一致。";
 
       if (parsed.data.dry_run) {
         results.push({
@@ -80,13 +84,14 @@ export async function POST(request: Request) {
           upstream_count: preview.upstream_count,
           local_count: preview.local_count,
           missing: preview.missing,
+          excluded_count: preview.excluded_count,
         });
         continue;
       }
 
       // 预览已确认无缺失时不再进队列：否则会走成「缺失模型已被并发同步补齐」的提示
       if (preview.missing.length === 0) {
-        results.push({ channel_id: channel.id, channel_name: channel.name, ok: true, message: consistentMessage });
+        results.push({ channel_id: channel.id, channel_name: channel.name, ok: true, message: consistentMessage, excluded_count: preview.excluded_count });
         continue;
       }
 
@@ -95,7 +100,7 @@ export async function POST(request: Request) {
         loadModels: false,
       });
       if (!result) {
-        results.push({ channel_id: channel.id, channel_name: channel.name, ok: true, message: "缺失模型已被并发同步补齐。" });
+        results.push({ channel_id: channel.id, channel_name: channel.name, ok: true, message: "缺失模型已被并发同步补齐。", excluded_count: preview.excluded_count });
         continue;
       }
       totalCreated += result.created;
@@ -106,6 +111,7 @@ export async function POST(request: Request) {
         message: `已同步创建 ${result.created} 个模型。`,
         created: result.created,
         whitelisted_groups: result.whitelisted_groups,
+        excluded_count: preview.excluded_count,
       });
     } catch (error) {
       results.push({
@@ -118,13 +124,16 @@ export async function POST(request: Request) {
   }
 
   const failed = results.filter((item) => !item.ok).length;
+  const totalExcluded = results.reduce((sum, item) => sum + (item.excluded_count ?? 0), 0);
   const message = parsed.data.dry_run
     ? `已探测 ${results.length} 个渠道。`
     : failed > 0
       ? `已同步 ${totalCreated} 个模型，${failed} 个渠道失败。`
       : totalCreated > 0
         ? `已同步 ${totalCreated} 个模型，覆盖 ${results.length} 个渠道。`
-        : `上游模型与本地一致，覆盖 ${results.length} 个渠道。`;
+        : totalExcluded > 0
+          ? `上游缺失的 ${totalExcluded} 个模型已被自动同步排除名单过滤，覆盖 ${results.length} 个渠道。`
+          : `上游模型与本地一致，覆盖 ${results.length} 个渠道。`;
 
   return jsonOk({
     message,
