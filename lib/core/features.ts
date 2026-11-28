@@ -16,6 +16,7 @@ export const modelGateFeatures = {
   accessGuideNotice: modelGateEdition === "full",
   uaRestrictions: modelGateEdition === "full",
   redeemCode: modelGateEdition === "full",
+  playground: modelGateEdition === "full",
 } as const;
 
 export type ModelGateFeature = keyof typeof modelGateFeatures;
@@ -61,6 +62,7 @@ const featureNames: Record<ModelGateFeature, string> = {
   accessGuideNotice: "接入指南通知",
   uaRestrictions: "User-Agent 限制",
   redeemCode: "兑换码",
+  playground: "操练场",
 };
 
 export function featureUnavailableMessage(featureName: string) {
