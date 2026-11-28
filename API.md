@@ -1831,7 +1831,7 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 | alias | string | 是 | | 客户端调用时的模型名 |
 | real_model | string | 是 | | 上游真实模型名 |
 | upstream_protocol | enum | 否 | 渠道第一个协议 | `chat_completions` / `anthropic_messages` / `responses` / `embeddings` |
-| supported_protocols | string[] | 否 | 渠道全部协议 | 模型可用协议，须为渠道 `supported_protocols` 的子集。入站协议在可用协议中时直接透传，否则使用 `upstream_protocol` |
+| supported_protocols | string[] | 否 | 渠道全部协议 | 模型可用协议，须为渠道 `supported_protocols` 的子集。入站协议在可用协议中时直接透传，否则使用 `upstream_protocol`。该默认值仅适用于手动创建；上游同步接口按单协议规则创建（见「同步上游模型」章节） |
 | copilot_compatibility | bool | 否 | false | 启用 GitHub Copilot 兼容模式，规范化 tool_calls 返回并过滤未声明的工具调用 |
 | is_public | bool | 否 | true | false 时仅白名单用户可访问 |
 | enabled | bool | 否 | true | 是否启用 |
@@ -2081,7 +2081,7 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 
 > 探测使用渠道自身配置的 `base_url`、`api_key`、`user_agent`、`proxy_url`、`custom_headers`，请求体不需要也不接受这些字段（避免密钥回传）。
 >
-> 判定规则：以 `real_model` 与 `alias` 归一化（去首尾空格、忽略大小写）后是否已在本地存在为准。新建模型的 `alias` 与 `real_model` 默认同名，默认上游协议取渠道支持的第一个协议，`is_public` 缺省沿用系统设置 `default_model_is_public`，`enabled` 跟随渠道（渠道禁用时新建模型为禁用态）。
+> 判定规则：以 `real_model` 与 `alias` 归一化（去首尾空格、忽略大小写）后是否已在本地存在为准。新建模型的 `alias` 与 `real_model` 默认同名；`upstream_protocol` 与 `supported_protocols` 只取**一个**协议——渠道支持 `chat_completions` 时固定用它，否则取渠道列表的第一个。由此：上游为 chat 类协议时，`responses` / `anthropic_messages` 客户端仍可经网关转换到该上游协议；上游为 `embeddings` / `images` 时只有同协议客户端可用，不会被误路由；渠道只有 `other` 时模型按通用转发使用。多协议渠道里上游同时返回的图片/向量模型也会按这一协议创建，需要在模型管理中单独调整。`is_public` 缺省沿用系统设置 `default_model_is_public`，`enabled` 跟随渠道（渠道禁用时新建模型为禁用态）。
 >
 > 上游返回 `*`（通配兜底模型别名）时不会自动创建：兜底模型会放开任意模型选路，需要时由管理员在模型管理中显式创建。
 >
@@ -2169,7 +2169,7 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 >
 > 探测使用各渠道自身配置的 `base_url`、`api_key`、`user_agent`、`proxy_url`、`custom_headers`，请求体不需要也不接受这些字段（避免密钥回传）。
 >
-> 判定规则：以 `real_model` 与 `alias` 归一化（去首尾空格、忽略大小写）后是否已在本地存在为准。新建模型的 `alias` 与 `real_model` 默认同名，默认上游协议取渠道支持的第一个协议，`enabled` 跟随渠道（渠道禁用时新建模型为禁用态）；`is_public` 缺省沿用系统设置 `default_model_is_public`，也可用请求体 `is_public` 覆盖。
+> 判定规则：以 `real_model` 与 `alias` 归一化（去首尾空格、忽略大小写）后是否已在本地存在为准。新建模型的 `alias` 与 `real_model` 默认同名；`upstream_protocol` 与 `supported_protocols` 只取**一个**协议——渠道支持 `chat_completions` 时固定用它，否则取渠道列表的第一个。由此：上游为 chat 类协议时，`responses` / `anthropic_messages` 客户端仍可经网关转换到该上游协议；上游为 `embeddings` / `images` 时只有同协议客户端可用，不会被误路由；渠道只有 `other` 时模型按通用转发使用。多协议渠道里上游同时返回的图片/向量模型也会按这一协议创建，需要在模型管理中单独调整；`enabled` 跟随渠道（渠道禁用时新建模型为禁用态）；`is_public` 缺省沿用系统设置 `default_model_is_public`，也可用请求体 `is_public` 覆盖。
 >
 > 上游返回 `*`（通配兜底模型别名）时不会自动创建：兜底模型会放开任意模型选路，需要时由管理员在模型管理中显式创建。
 >
@@ -2343,7 +2343,7 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 | real_model | string | 是 | | 上游真实模型名 |
 | channel_id | int | 是 | | 所属渠道 ID |
 | upstream_protocol | enum | 否 | chat_completions | `chat_completions` / `anthropic_messages` / `responses` / `embeddings` / `images`。各协议对应的上游路径：`chat_completions` → `/chat/completions`，`anthropic_messages` → `/messages`，`responses` → `/responses`，`embeddings` → `/embeddings`，`images` → `/images/generations`（`/images/edits` 由 multipart 网关单独处理） |
-| supported_protocols | string[] | 否 | 渠道全部协议 | 模型可用协议，须为渠道 `supported_protocols` 的子集。入站协议在可用协议中时直接透传，否则使用 `upstream_protocol` |
+| supported_protocols | string[] | 否 | 渠道全部协议 | 模型可用协议，须为渠道 `supported_protocols` 的子集。入站协议在可用协议中时直接透传，否则使用 `upstream_protocol`。该默认值仅适用于手动创建；上游同步接口按单协议规则创建（见「同步上游模型」章节） |
 | copilot_compatibility | bool | 否 | false | GitHub Copilot 兼容模式；开启后会映射 OpenAI 风格 thinking 参数与 vLLM/Qwen thinking 参数，规范化工具调用，并将文本形式的 `<tool_call>` 转换为结构化工具调用 |
 | supports_vision | bool | 否 | false | 标记该模型支持图片（多模态）输入；开启「图片自动路由到识图模型」后，网关会优先将含图片的请求路由到标记此项的模型 |
 | is_public | bool | 否 | true | false 时仅白名单用户可访问 |

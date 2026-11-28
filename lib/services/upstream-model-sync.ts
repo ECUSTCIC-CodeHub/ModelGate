@@ -118,8 +118,13 @@ export async function executeMissingModelSync(
 
   const isPublic = options.isPublicOverride ?? (await getGatewaySettings()).default_model_is_public === 1;
   const channelProtocols = parseSupportedProtocols(channel.supported_protocols);
-  const upstreamProtocol = channelProtocols[0] ?? "chat_completions";
-  const supportedProtocolsJson = stringifySupportedProtocols(channelProtocols);
+  // 自动同步不复制渠道的全部协议：单协议才能保证模型不会凭空支持 embeddings/images 等透传协议。
+  // 渠道支持 chat_completions 时固定用它（客户端的其它 chat 类协议可经网关转换到该上游协议），
+  // 否则退回渠道列表第一个。
+  const upstreamProtocol = channelProtocols.includes("chat_completions")
+    ? "chat_completions"
+    : channelProtocols[0] ?? "chat_completions";
+  const supportedProtocolsJson = stringifySupportedProtocols([upstreamProtocol]);
   const modelEnabled = channel.enabled === 1 ? 1 : 0;
 
   const created = await enqueueCreate(async () => {
