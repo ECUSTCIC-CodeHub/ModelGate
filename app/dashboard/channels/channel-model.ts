@@ -217,6 +217,14 @@ export type StaleModelsResult = {
   missing_upstream: string[];
 };
 
+export type SyncModelsPreview = {
+  channel_id: number;
+  channel_name: string;
+  upstream_count: number;
+  local_count: number;
+  missing: string[];
+};
+
 export type ModelWithChannel = ModelRow & {
   channel_name: string;
   channel_weight: number;

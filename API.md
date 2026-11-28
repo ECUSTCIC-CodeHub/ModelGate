@@ -2062,6 +2062,90 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 | 404 | 渠道不存在 |
 | 502 | 请求上游失败、上游返回非 2xx、上游响应非合法 JSON、未解析到任何模型 ID（此时不会修改任何数据） |
 
+### POST /api/admin/channels/:id/sync-models
+
+探测该渠道上游 `/models`，把上游存在但本地尚未创建的模型批量创建。
+
+**认证:** 管理员，仅限 Web 会话
+
+> 探测使用渠道自身配置的 `base_url`、`api_key`、`user_agent`、`proxy_url`、`custom_headers`，请求体不需要也不接受这些字段（避免密钥回传）。
+>
+> 判定规则：以 `real_model` 与 `alias` 归一化（去首尾空格、忽略大小写）后是否已在本地存在为准。新建模型的 `alias` 与 `real_model` 默认同名，默认上游协议取渠道支持的第一个协议，`is_public` 缺省沿用系统设置 `default_model_is_public`。
+>
+> 创建后若存在开启「自动接收新模型」（`auto_whitelist_models=1`）的用户组，非公开模型别名会自动追加到这些组的模型白名单（仅并集追加，不覆盖已有别名）。
+
+**请求体:**
+
+预览（默认，不修改任何数据）：
+
+```json
+{ "dry_run": true }
+```
+
+执行同步：
+
+```json
+{ "dry_run": false, "ids": ["o3-mini", "gpt-4.1"] }
+```
+
+| 字段 | 类型 | 必填 | 默认值 | 说明 |
+|:---|:---|:---|:---|:---|
+| dry_run | boolean | 否 | true | true 只返回缺失项，不修改数据；false 按其创建模型 |
+| ids | string[] | 否 | 全部缺失项 | 仅 `dry_run=false` 生效，限定要创建的模型 ID（必须属于缺失项），单次最多 2000 个。缺省表示创建全部缺失项；**显式传空数组返回 400**（不会退化成「全部」） |
+| is_public | boolean | 否 | 系统设置 `default_model_is_public` | 覆盖新建模型的可见性 |
+
+**预览响应 (200):**
+
+```json
+{
+  "message": "上游发现 2 个本地尚未创建的模型。",
+  "data": {
+    "channel_id": 2,
+    "channel_name": "openai-main",
+    "upstream_count": 42,
+    "local_count": 15,
+    "missing": ["o3-mini", "gpt-4.1"]
+  }
+}
+```
+
+| 字段 | 类型 | 说明 |
+|:---|:---|:---|
+| upstream_count | int | 上游返回并去重后的模型数 |
+| local_count | int | 该渠道下未删除的模型总数 |
+| missing | string[] | 上游有、但本地 `real_model` 与 `alias` 都未引用的模型 ID |
+
+无缺失项时 `missing` 为空数组，`message` 为 `上游模型均已在本地创建，无需同步。`。
+
+**执行响应 (200):**
+
+```json
+{
+  "message": "已同步创建 2 个模型，并写入 1 个用户组的模型白名单。",
+  "data": {
+    "created": 2,
+    "whitelisted_aliases": 2,
+    "whitelisted_groups": 1,
+    "models": [ { "id": 88, "alias": "o3-mini", "real_model": "o3-mini", ... } ]
+  }
+}
+```
+
+| 字段 | 类型 | 说明 |
+|:---|:---|:---|
+| created | int | 本次创建的模型数 |
+| whitelisted_aliases | int | 实际写入至少一个用户组的别名数（已滤除公开模型） |
+| whitelisted_groups | int | 被更新的用户组数量 |
+| models | object[] | 创建的模型行 |
+
+**错误:**
+
+| 状态码 | 说明 |
+|:---|:---|
+| 400 | 请求参数不正确 / 没有可同步的模型（传入的 ids 与缺失项无交集 / 显式传了空数组） |
+| 404 | 渠道不存在 |
+| 502 | 请求上游失败、上游返回非 2xx、上游响应非合法 JSON、未解析到任何模型 ID（此时不会修改任何数据） |
+
 ---
 
 ## 管理接口 - 模型管理

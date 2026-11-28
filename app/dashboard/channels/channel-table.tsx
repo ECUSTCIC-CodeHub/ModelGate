@@ -9,7 +9,7 @@ import { ResizeHandle } from "@/components/ui/resize-handle";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useResizableColumns, type ColumnWidthDef } from "@/lib/shared/use-resizable-columns";
-import { Eraser, Loader2, Pencil, Plus, Power, Trash2 } from "lucide-react";
+import { Eraser, Loader2, Pencil, Plus, Power, RefreshCw, Trash2 } from "lucide-react";
 import { describeTimeRestrictions } from "@/lib/gateway/channel-time";
 import { parseSupportedProtocols, shortProtocolLabel, type Channel } from "./channel-model";
 
@@ -42,7 +42,9 @@ export function ChannelTable({
   onToggle,
   onCreateModel,
   probingChannelIds,
+  previewingChannelIds,
   onPruneModels,
+  onSyncModels,
   onRemove,
 }: {
   channels: Channel[];
@@ -51,7 +53,9 @@ export function ChannelTable({
   onToggle: (row: Channel) => void;
   onCreateModel: (channelId: number) => void;
   probingChannelIds: Set<number>;
+  previewingChannelIds: Set<number>;
   onPruneModels: (channelId: number) => void;
+  onSyncModels: (channelId: number) => void;
   onRemove: (id: number) => void;
 }) {
   const colDefs = useMemo<ColumnWidthDef[]>(
@@ -109,7 +113,7 @@ export function ChannelTable({
             {th("timeout", "超时")}
             {th("modelCount", "模型数")}
             {th("createdBy", "添加人")}
-            <TableHead className="sticky right-0 z-20 w-48 bg-[var(--color-surface-solid)] text-right shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.18)]">操作</TableHead>
+            <TableHead className="sticky right-0 z-20 w-64 bg-[var(--color-surface-solid)] text-right shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.18)]">操作</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -172,6 +176,21 @@ export function ChannelTable({
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent>新增模型</TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 shrink-0"
+                        disabled={previewingChannelIds.has(row.id)}
+                        onClick={() => onSyncModels(row.id)}
+                        aria-label={`同步渠道 ${row.name} 的上游模型`}
+                      >
+                        {previewingChannelIds.has(row.id) ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>同步上游新增模型</TooltipContent>
                   </Tooltip>
                   <Tooltip>
                     <TooltipTrigger asChild>

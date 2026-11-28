@@ -38,6 +38,7 @@ import { parseTimeWindows, serializeTimeWindows } from "@/lib/shared/time-window
 import { browserTimeZone } from "@/lib/shared/timezone";
 import { useChannelRecords } from "./use-channel-records";
 import { useModelCleanup } from "./use-model-cleanup";
+import { useModelSync } from "./use-model-sync";
 import { useUpstreamModelPicker } from "./use-upstream-model-picker";
 import { useModelsDevPrefill } from "./use-models-dev-prefill";
 
@@ -179,6 +180,7 @@ export function useChannelAdmin() {
   });
 
   const modelCleanup = useModelCleanup({ channels, loadChannels });
+  const modelSync = useModelSync({ channels, loadChannels });
 
   useEffect(() => {
     let cancelled = false;
@@ -943,7 +945,9 @@ export function useChannelAdmin() {
     channels,
     cleanupPreview: modelCleanup.cleanupPreview,
     closeCleanupDialog: modelCleanup.closeCleanupDialog,
+    closeSyncDialog: modelSync.closeSyncDialog,
     confirmCleanup: modelCleanup.confirmCleanup,
+    confirmSync: modelSync.confirmSync,
     confirmUpstreamModelSelection: upstreamPicker.confirmUpstreamModelSelection,
     deletingCleanup: modelCleanup.deletingCleanup,
     error,
@@ -963,6 +967,7 @@ export function useChannelAdmin() {
     openEditModel,
     periodQuotaEnabled,
     probingChannelIds: modelCleanup.probingChannelIds,
+    previewingChannelIds: modelSync.previewingChannelIds,
     probingModels: upstreamPicker.probingModels,
     probeUpstreamModels: upstreamPicker.probeUpstreamModels,
     removeChannel,
@@ -973,20 +978,26 @@ export function useChannelAdmin() {
     selectedChannel,
     selectedChannelProtocols,
     selectedStaleIds: modelCleanup.selectedStaleIds,
+    selectedSyncIds: modelSync.selectedSyncIds,
     selectFilteredUpstreamModels: upstreamPicker.selectFilteredUpstreamModels,
     selectStaleModels: modelCleanup.selectStaleModels,
+    selectSyncModels: modelSync.selectSyncModels,
     setChannelDrawerOpen,
     setModelDrawerOpen,
     setUpstreamPickerOpen: upstreamPicker.setUpstreamPickerOpen,
     setUpstreamPickerQuery: upstreamPicker.setUpstreamPickerQuery,
     startCleanup: modelCleanup.startCleanup,
+    startSync: modelSync.startSync,
     submitChannel,
     submitModel,
+    syncPreview: modelSync.syncPreview,
+    syncing: modelSync.syncing,
     testingModelId,
     testModel,
     toggleChannel,
     toggleModel,
     toggleStaleModel: modelCleanup.toggleStaleModel,
+    toggleSyncModel: modelSync.toggleSyncModel,
     toggleUpstreamModel: upstreamPicker.toggleUpstreamModel,
     updateChannelForm,
     updateChannelModelDraft,

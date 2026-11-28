@@ -66,3 +66,29 @@ export function diffChannelModels(
 
   return { stale, kept, skippedWildcard, missingUpstream };
 }
+
+// 与 diffChannelModels 互补：找出「上游有、本地还没有」的模型，供同步接口批量创建。
+// 本地 alias 也纳入判定：别名已被占用说明该模型本地已能调用，再建一条同别名映射
+// 只会让选路出现两条指向不同真实模型的同名字段。
+export function diffMissingModels(
+  channelModels: Array<Pick<CleanupCandidate, "alias" | "real_model">>,
+  upstreamIds: string[],
+): string[] {
+  const localKeys = new Set<string>();
+  for (const model of channelModels) {
+    const real = normalizeModelName(model.real_model);
+    const alias = normalizeModelName(model.alias);
+    if (real) localKeys.add(real);
+    if (alias) localKeys.add(alias);
+  }
+
+  const seen = new Set<string>();
+  const missing: string[] = [];
+  for (const id of upstreamIds) {
+    const key = normalizeModelName(id);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    if (!localKeys.has(key)) missing.push(id.trim());
+  }
+  return missing;
+}

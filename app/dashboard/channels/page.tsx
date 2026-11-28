@@ -12,6 +12,7 @@ import { ModelDrawer } from "./model-drawer";
 import { ModelTable } from "./model-table";
 import { ModelsDevPicker } from "./models-dev-picker";
 import { StaleModelDialog } from "./stale-model-dialog";
+import { SyncModelDialog } from "./sync-model-dialog";
 import { UpstreamModelPicker } from "./upstream-model-picker";
 import { useChannelAdmin } from "./use-channel-admin";
 
@@ -49,7 +50,9 @@ export default function AdminChannelsPage() {
                   onToggle={admin.toggleChannel}
                   onCreateModel={admin.openCreateModel}
                   probingChannelIds={admin.probingChannelIds}
+                  previewingChannelIds={admin.previewingChannelIds}
                   onPruneModels={admin.startCleanup}
+                  onSyncModels={admin.startSync}
                   onRemove={admin.removeChannel}
                 />
               </TabsContent>
@@ -156,6 +159,17 @@ export default function AdminChannelsPage() {
         onToggleModel={admin.toggleStaleModel}
         onSelectModels={admin.selectStaleModels}
         onConfirm={() => void admin.confirmCleanup()}
+      />
+
+      <SyncModelDialog
+        open={admin.syncPreview !== null}
+        result={admin.syncPreview}
+        selectedIds={admin.selectedSyncIds}
+        syncing={admin.syncing}
+        onOpenChange={(open) => { if (!open) admin.closeSyncDialog(); }}
+        onToggleModel={admin.toggleSyncModel}
+        onSelectModels={admin.selectSyncModels}
+        onConfirm={() => void admin.confirmSync()}
       />
     </DashboardShell>
   );
