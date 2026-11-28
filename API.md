@@ -3465,6 +3465,146 @@ access token 过期但 refresh token 仍有效时按已登录处理（整页表�
 
 ---
 
+## 仪表盘接口 - 操练场
+
+操练场让用户在浏览器里直接向网关发请求，验证模型路由、参数与协议是否可用。浏览器使用的是**该用户自己的** `sk-gw-*` 密钥，因此试跑与真实客户端调用走同一条鉴权、配额、限流与日志链路，试跑产生的 token 会真实计费并写入请求日志。
+
+> 以下接口只接受 Web 会话认证（Cookie 或 `Authorization: Bearer <JWT>`），**不接受 API Key**，避免「用 key 换 key」把账号级能力扩出去。
+
+> 精简版本接口返回 404。
+
+### POST /api/user/playground/session
+
+为操练场挑选一枚试跑密钥。服务端只挑选、不签发，密钥来自用户自己已有的可用密钥列表。
+
+**认证:** Web 会话（用户）
+
+**请求体:**
+```json
+{
+  "preferred_key_id": 12,
+  "busy_keys": ["sk-gw-aaa", "sk-gw-bbb"]
+}
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+|:---|:---|:---|:---|
+| preferred_key_id | number \| null | 否 | 期望使用的密钥 ID；仍在可用列表且未被占用时优先返回它 |
+| busy_keys | string[] | 否 | 正被其它试跑占用的密钥明文，最多 20 条；服务端会优先跳过它们。全部被占用时仍会退回一枚（首选优先），并发试跑共用同一枚密钥不会报错，只是日志里分不开 |
+
+**响应 (200):**
+```json
+{
+  "data": {
+    "key": "sk-gw-0123456789abcdef0123456789abcdef0123",
+    "key_id": 12,
+    "name": "本地调试",
+    "source": "standing"
+  }
+}
+```
+
+| 字段 | 类型 | 说明 |
+|:---|:---|:---|
+| key | string | 试跑用密钥明文 |
+| key_id | number | 密钥 ID，后续请求可回填 `preferred_key_id` 保持同一枚密钥 |
+| name | string | 密钥名称，可为空字符串 |
+| source | string | `standing` 表示命中了首选密钥，`fallback` 表示改用列表中的其它密钥 |
+
+**错误:** `400` 请求参数不正确；`413` 请求体过大；`409` 当前账号没有可用的 API Key。
+
+---
+
+### GET /api/user/playground/preflight
+
+试跑前置检查：确认当前账号能命中至少一个可对话模型，并按浏览器实际的 User-Agent 判定是否放行。浏览器禁止脚本设置 User-Agent（`fetch` 会静默丢弃），操练场请求带的就是浏览器自己的 UA，所以判定条件与网关侧一致：先查全站规则，再把渠道层与模型层的规则叠加到每个候选渠道上，至少有一个渠道可走才算通过。
+
+**认证:** Web 会话（用户）
+
+**响应 (200):**
+```json
+{
+  "data": {
+    "model": "qwen3.5-plus",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ..."
+  },
+  "error": null
+}
+```
+
+| 字段 | 类型 | 说明 |
+|:---|:---|:---|
+| data.model | string | 当前账号可访问的第一个模型别名 |
+| data.user_agent | string | 服务端实际收到的 User-Agent，用于核对拦截规则的判定依据 |
+| error | string \| null | 不可试跑的原因；非 null 时 `data` 为 `null`，HTTP 状态码仍为 200 |
+
+`error` 取值包括：当前账号没有可访问的模型；浏览器 User-Agent 命中全站拦截规则；浏览器 User-Agent 被渠道层或模型层规则拦下、没有任何可用渠道。
+
+---
+
+### POST /api/user/playground/replay
+
+回看某个模型最近的历史请求，用于确认上一次试跑的真实结果与用量。
+
+网关只记录状态码、token 用量与延迟，**不保存请求消息正文**，因此该接口无法还原对话内容。
+
+**认证:** Web 会话（用户）
+
+**请求体:**
+```json
+{
+  "key_id": 12,
+  "model": "qwen3.5-plus"
+}
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+|:---|:---|:---|:---|
+| key_id | number \| null | 否 | 限定只查该密钥下的请求；省略或为 null 时不限制密钥 |
+| model | string | 是 | 模型别名（`model_alias`），不能为空 |
+
+**响应 (200):**
+```json
+{
+  "data": {
+    "latest": {
+      "id": 9021,
+      "model_alias": "qwen3.5-plus",
+      "real_model": "qwen3.5-plus-2026-01-01",
+      "status_code": 200,
+      "stream": true,
+      "prompt_tokens": 35,
+      "completion_tokens": 24,
+      "total_tokens": 59,
+      "latency_ms": 1604,
+      "first_token_latency_ms": 812,
+      "error_message": null,
+      "created_at": "2026-01-01T12:00:00.000Z"
+    },
+    "last_success_id": 9021,
+    "history": [
+      {
+        "id": 9021,
+        "status_code": 200,
+        "total_tokens": 59,
+        "latency_ms": 1604,
+        "created_at": "2026-01-01T12:00:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+| 字段 | 类型 | 说明 |
+|:---|:---|:---|
+| data.latest | object | 最近一次请求（不要求成功）的记录 |
+| data.last_success_id | number \| null | 最近窗口内最近一次成功请求的 ID，全部失败时为 null |
+| data.history | array | 最近 10 条同模型请求的概要，按 ID 倒序 |
+
+**错误:** `400` 缺少 `model`、请求体为空或不是合法 JSON；`413` 请求体过大；`404` 没有找到该模型的历史请求。
+
+---
+
 ## 网关接口 - OpenAI 兼容
 
 所有网关端点通过 API Key 认证。
