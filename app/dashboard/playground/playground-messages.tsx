@@ -111,7 +111,7 @@ export function PlaygroundMessages({
               ) : null}
               {message.content || message.status !== "error" ? (
                 <div className="rounded-lg rounded-tl-sm border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 py-2">
-                  {message.content ? <MarkdownBlock text={message.content} /> : null}
+                  {message.content ? <MarkdownBlock text={message.content} streaming={message.status === "streaming"} /> : null}
                   {message.status === "streaming" && !message.content ? (
                     <p className="text-sm text-[var(--color-foreground-subtle)]">
                       {message.reasoning ? "正在整理回复…" : "等待首个 token…"}
