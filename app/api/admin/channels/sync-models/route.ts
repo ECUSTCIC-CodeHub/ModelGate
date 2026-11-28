@@ -1,0 +1,130 @@
+export const dynamic = "force-dynamic";
+
+import { z } from "zod";
+import { ensureAdminWeb } from "@/lib/auth/guards";
+import { jsonError, jsonOk } from "@/lib/core/http";
+import { readJsonBodyCapped } from "@/lib/core/request-body";
+import { previewMissingModels, executeMissingModelSync, loadSyncableChannels } from "@/lib/services/upstream-model-sync";
+
+const bodySchema = z.object({
+  dry_run: z.boolean().optional().default(true),
+  // 限定渠道；缺省表示全部启用渠道。显式空数组按参数不正确处理（一个渠道都没选）
+  channel_ids: z.array(z.number().int().positive()).max(500).optional(),
+  // 覆盖新建模型的可见性；缺省沿用系统设置 default_model_is_public
+  is_public: z.boolean().optional(),
+});
+
+type ChannelSyncResult = {
+  channel_id: number;
+  channel_name: string;
+  ok: boolean;
+  message: string;
+  upstream_count?: number;
+  local_count?: number;
+  missing?: string[];
+  created?: number;
+  whitelisted_groups?: number;
+};
+
+// 渠道级失败不中断整体：预览 502 / 执行异常都记为该渠道的错误项
+export async function POST(request: Request) {
+  const guard = await ensureAdminWeb(request);
+  if ("error" in guard) return guard.error;
+
+  const body = await readJsonBodyCapped(request);
+  if (!body.ok) return jsonError("请求体过大", 413);
+  const parsed = bodySchema.safeParse(body.data ?? {});
+  if (!parsed.success) return jsonError("请求参数不正确", 400);
+  if (parsed.data.channel_ids && parsed.data.channel_ids.length === 0) {
+    return jsonError("请选择要同步的渠道", 400);
+  }
+
+  const channels = await loadSyncableChannels(
+    parsed.data.channel_ids && parsed.data.channel_ids.length > 0
+      ? { channelIds: parsed.data.channel_ids }
+      : { onlyEnabled: true },
+  );
+  if (channels.length === 0) return jsonError("没有可同步的渠道", 404);
+
+  const results: ChannelSyncResult[] = [];
+  let totalCreated = 0;
+
+  for (const channel of channels) {
+    try {
+      const preview = await previewMissingModels(channel);
+      if (preview.error) {
+        results.push({ channel_id: channel.id, channel_name: channel.name, ok: false, message: preview.error });
+        continue;
+      }
+
+      // 上游只返回被忽略的 `*` 时 upstream_count 为 0，不能笼统说「与本地一致」
+      const consistentMessage = preview.upstream_count === 0
+        ? "上游只返回了被忽略的通配别名，无需同步。"
+        : "上游模型与本地一致。";
+
+      if (parsed.data.dry_run) {
+        results.push({
+          channel_id: channel.id,
+          channel_name: channel.name,
+          ok: true,
+          message: preview.missing.length > 0 ? `发现 ${preview.missing.length} 个待同步模型。` : consistentMessage,
+          upstream_count: preview.upstream_count,
+          local_count: preview.local_count,
+          missing: preview.missing,
+        });
+        continue;
+      }
+
+      // 预览已确认无缺失时不再进队列：否则会走成「缺失模型已被并发同步补齐」的提示
+      if (preview.missing.length === 0) {
+        results.push({ channel_id: channel.id, channel_name: channel.name, ok: true, message: consistentMessage });
+        continue;
+      }
+
+      const result = await executeMissingModelSync(channel, preview.missing, {
+        isPublicOverride: parsed.data.is_public,
+        loadModels: false,
+      });
+      if (!result) {
+        results.push({ channel_id: channel.id, channel_name: channel.name, ok: true, message: "缺失模型已被并发同步补齐。" });
+        continue;
+      }
+      totalCreated += result.created;
+      results.push({
+        channel_id: channel.id,
+        channel_name: channel.name,
+        ok: true,
+        message: `已同步创建 ${result.created} 个模型。`,
+        created: result.created,
+        whitelisted_groups: result.whitelisted_groups,
+      });
+    } catch (error) {
+      results.push({
+        channel_id: channel.id,
+        channel_name: channel.name,
+        ok: false,
+        message: error instanceof Error && error.message ? error.message : "同步执行失败。",
+      });
+    }
+  }
+
+  const failed = results.filter((item) => !item.ok).length;
+  const message = parsed.data.dry_run
+    ? `已探测 ${results.length} 个渠道。`
+    : failed > 0
+      ? `已同步 ${totalCreated} 个模型，${failed} 个渠道失败。`
+      : totalCreated > 0
+        ? `已同步 ${totalCreated} 个模型，覆盖 ${results.length} 个渠道。`
+        : `上游模型与本地一致，覆盖 ${results.length} 个渠道。`;
+
+  return jsonOk({
+    message,
+    data: {
+      dry_run: parsed.data.dry_run,
+      channel_count: results.length,
+      failed_channels: failed,
+      created: parsed.data.dry_run ? 0 : totalCreated,
+      results,
+    },
+  });
+}

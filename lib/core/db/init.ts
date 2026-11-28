@@ -12,6 +12,7 @@ import {
 import { startLogRetentionJob } from "@/lib/data/log-cleanup";
 import { startOidcGroupExpiryJob } from "@/lib/auth/oidc-group-reaper";
 import { startDshEnrollmentReaper } from "@/lib/services/dsh-enroll-reaper";
+import { startUpstreamModelSyncJob } from "@/lib/services/upstream-sync-scheduler";
 import {
   BASE_SCHEMA_SQL,
   DISABLE_MODELS_FOR_DISABLED_CHANNELS_SQL,
@@ -738,6 +739,7 @@ export async function initializeGatewayDbAsync(): Promise<DatabaseAdapter> {
         startLogRetentionJob(db);
         startOidcGroupExpiryJob();
         startDshEnrollmentReaper();
+        startUpstreamModelSyncJob();
         return db;
       })
       .catch((err) => {

@@ -65,3 +65,14 @@ export function clampStatusLightHours(value: unknown, fallback: number): number 
   if (!Number.isFinite(num) || num < 1) return fallback;
   return Math.min(Math.trunc(num), STATUS_LIGHT_MAX_HOURS);
 }
+
+export const UPSTREAM_SYNC_INTERVAL_MIN_MINUTES = 10;
+export const UPSTREAM_SYNC_INTERVAL_MAX_MINUTES = 1440;
+export const UPSTREAM_SYNC_INTERVAL_DEFAULT_MINUTES = 60;
+
+// 未配置或非法值（含空字符串换算出的 0）一律回落默认间隔，避免把定时任务配成高频轮询。
+export function clampUpstreamSyncIntervalMinutes(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return UPSTREAM_SYNC_INTERVAL_DEFAULT_MINUTES;
+  return Math.min(UPSTREAM_SYNC_INTERVAL_MAX_MINUTES, Math.max(UPSTREAM_SYNC_INTERVAL_MIN_MINUTES, Math.trunc(num)));
+}

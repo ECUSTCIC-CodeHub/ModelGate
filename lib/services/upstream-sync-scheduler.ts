@@ -1,0 +1,91 @@
+import { getGatewaySettings } from "@/lib/core/settings";
+import { clampUpstreamSyncIntervalMinutes } from "@/lib/shared/utils";
+import {
+  executeMissingModelSync,
+  loadSyncableChannels,
+  previewMissingModels,
+} from "@/lib/services/upstream-model-sync";
+
+// 固定 1 分钟检查一次「距上次运行是否已到设定间隔」：间隔与开关都在每一轮重新读设置，
+// 管理员改完即对下一轮生效，不会像注册时固定 setInterval 那样要等进程重启。
+const TICK_INTERVAL_MS = 60_000;
+const INITIAL_DELAY_MS = 60_000;
+
+let started = false;
+let running = false;
+let lastRunStartedAt = 0;
+
+type UpstreamSyncRoundSummary = {
+  channelCount: number;
+  failedChannels: number;
+  created: number;
+};
+
+// 单轮同步：只处理启用渠道，逐渠道「拉上游 -> 有缺失才写库」。单渠道失败只记录日志，
+// 不影响其它渠道；模型创建与白名单写入由共享服务内部的串行队列与事务保证幂等。
+async function runUpstreamSyncRound(): Promise<UpstreamSyncRoundSummary> {
+  const channels = await loadSyncableChannels({ onlyEnabled: true });
+  let failedChannels = 0;
+  let created = 0;
+
+  for (const channel of channels) {
+    try {
+      const preview = await previewMissingModels(channel);
+      if (preview.error) {
+        failedChannels += 1;
+        console.error(`[upstream-sync] 渠道 ${channel.id}（${channel.name}）拉取上游模型失败：${preview.error}`);
+        continue;
+      }
+      if (preview.missing.length === 0) continue;
+
+      const result = await executeMissingModelSync(channel, preview.missing, { loadModels: false });
+      if (!result) continue;
+      created += result.created;
+      console.log(`[upstream-sync] 渠道 ${channel.id}（${channel.name}）新建 ${result.created} 个模型，写入 ${result.whitelisted_groups} 个用户组白名单`);
+    } catch (error) {
+      failedChannels += 1;
+      console.error(`[upstream-sync] 渠道 ${channel.id}（${channel.name}）同步失败：`, error instanceof Error ? error.message : error);
+    }
+  }
+
+  return { channelCount: channels.length, failedChannels, created };
+}
+
+function scheduleTick(delayMs: number) {
+  setTimeout(() => { void tick(); }, delayMs).unref();
+}
+
+async function tick(): Promise<void> {
+  if (running) {
+    scheduleTick(TICK_INTERVAL_MS);
+    return;
+  }
+  running = true;
+  try {
+    const settings = await getGatewaySettings();
+    if (settings.upstream_sync_enabled !== 1) return;
+
+    const intervalMs = clampUpstreamSyncIntervalMinutes(settings.upstream_sync_interval_minutes) * 60_000;
+    if (lastRunStartedAt > 0 && Date.now() - lastRunStartedAt < intervalMs) return;
+
+    // 记录「开始时间」而不是「成功时间」：某轮上游整体不可用时也按间隔退避，
+    // 否则每轮都失败会退化成每分钟重试一遍所有渠道。
+    lastRunStartedAt = Date.now();
+    const summary = await runUpstreamSyncRound();
+    if (summary.created > 0 || summary.failedChannels > 0) {
+      console.log(`[upstream-sync] 本轮完成：${summary.channelCount} 个渠道，新建 ${summary.created} 个模型，失败 ${summary.failedChannels} 个渠道`);
+    }
+  } catch (error) {
+    // 读设置或查渠道失败不影响网关运行，下一轮再试
+    console.error("[upstream-sync] 定时同步执行失败：", error instanceof Error ? error.message : error);
+  } finally {
+    running = false;
+    scheduleTick(TICK_INTERVAL_MS);
+  }
+}
+
+export function startUpstreamModelSyncJob() {
+  if (started) return;
+  started = true;
+  scheduleTick(INITIAL_DELAY_MS);
+}

@@ -1,7 +1,7 @@
 import { gatewayDb } from "@/lib/core/db";
 import { isDbCapacityError } from "@/lib/core/db/errors";
 import { serializeRetryStatusCodes } from "@/lib/gateway/upstream-error";
-import { clampStatusLightHours } from "@/lib/shared/utils";
+import { clampStatusLightHours, clampUpstreamSyncIntervalMinutes } from "@/lib/shared/utils";
 import { featureSettingsKey, modelGateFeatures, resolveRuntimeFeatures, runtimeFeatureDefaults, runtimeToggleableFeatures, type ModelGateFeature } from "@/lib/core/features";
 
 const DEFAULTS = {
@@ -53,6 +53,8 @@ export type GatewaySettings = {
   announcement_public_limit: number;
   access_guide_notice: string;
   webhook_secret: string;
+  upstream_sync_enabled: number;
+  upstream_sync_interval_minutes: number;
   request_size_limit_enabled: number;
   cors_enabled: number;
   icp_filing_number: string;
@@ -168,6 +170,8 @@ const GATEWAY_KEYS = [
   "announcement_public_limit",
   "access_guide_notice",
   "webhook_secret",
+  "upstream_sync_enabled",
+  "upstream_sync_interval_minutes",
   "request_size_limit_enabled",
   "cors_enabled",
   "icp_filing_number",
@@ -231,6 +235,8 @@ async function readGatewaySettingsFromDb(): Promise<GatewaySettings> {
     announcement_public_limit: clampPublicLimit(map.get("announcement_public_limit")),
     access_guide_notice: map.get("access_guide_notice") ?? "",
     webhook_secret: map.get("webhook_secret") ?? "",
+    upstream_sync_enabled: map.get("upstream_sync_enabled") === "1" ? 1 : 0,
+    upstream_sync_interval_minutes: clampUpstreamSyncIntervalMinutes(map.get("upstream_sync_interval_minutes")),
     // 上游未给该键加 seed 行，首次读取用代码默认值 true，直到管理员显式保存才落库
     request_size_limit_enabled: map.get("request_size_limit_enabled") === "0" ? 0 : 1,
     cors_enabled: map.get("cors_enabled") === "1" ? 1 : 0,
@@ -318,6 +324,8 @@ export async function setGatewaySettings(input: {
   announcement_public_limit?: number;
   access_guide_notice?: string;
   webhook_secret?: string;
+  upstream_sync_enabled?: boolean;
+  upstream_sync_interval_minutes?: number;
   request_size_limit_enabled?: boolean;
   cors_enabled?: boolean;
   icp_filing_number?: string;
@@ -375,6 +383,8 @@ export async function setGatewaySettings(input: {
   if (input.announcement_public_limit !== undefined) values.announcement_public_limit = String(clampPublicLimit(input.announcement_public_limit));
   if (input.access_guide_notice !== undefined) values.access_guide_notice = input.access_guide_notice;
   if (input.webhook_secret !== undefined) values.webhook_secret = input.webhook_secret.trim();
+  if (input.upstream_sync_enabled !== undefined) values.upstream_sync_enabled = input.upstream_sync_enabled ? "1" : "0";
+  if (input.upstream_sync_interval_minutes !== undefined) values.upstream_sync_interval_minutes = String(clampUpstreamSyncIntervalMinutes(input.upstream_sync_interval_minutes));
   if (input.request_size_limit_enabled !== undefined) values.request_size_limit_enabled = input.request_size_limit_enabled ? "1" : "0";
   if (input.cors_enabled !== undefined) values.cors_enabled = input.cors_enabled ? "1" : "0";
   if (input.icp_filing_number !== undefined) values.icp_filing_number = input.icp_filing_number.trim();

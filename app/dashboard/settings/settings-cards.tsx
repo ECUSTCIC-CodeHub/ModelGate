@@ -13,6 +13,7 @@ export { ModelStatusLightSettingsCard } from "./model-status-light-settings-card
 export { OidcSettingsCard } from "./oidc-settings-card";
 export { SaveSettingsCard } from "./save-settings-card";
 export { UpstreamSettingsCard } from "./upstream-settings-card";
+export { UpstreamSyncSettingsCard } from "./upstream-sync-settings-card";
 export { VisionFallbackSettingsCard } from "./vision-fallback-settings-card";
 export { ModelFallbackSettingsCard } from "./model-fallback-settings-card";
 export { QuotaFallbackSettingsCard } from "./quota-fallback-settings-card";

@@ -10,6 +10,7 @@ import { getGatewaySettings, setGatewaySettings, type GatewaySettings } from "@/
 import { normalizeRetryStatusCodes } from "@/lib/gateway/upstream-error";
 import { validateUaRestrictionRules } from "@/lib/gateway/ua-restrictions";
 import { parseModelBrandGroups } from "@/lib/core/settings";
+import { UPSTREAM_SYNC_INTERVAL_MAX_MINUTES, UPSTREAM_SYNC_INTERVAL_MIN_MINUTES } from "@/lib/shared/utils";
 
 const schema = z.object({
   registration_enabled: z.boolean(),
@@ -47,6 +48,13 @@ const schema = z.object({
   announcement_public_limit: z.number().int().min(1).max(100).optional(),
   access_guide_notice: z.string().max(10000).optional(),
   webhook_secret: z.string().max(200).optional(),
+  upstream_sync_enabled: z.boolean().optional(),
+  upstream_sync_interval_minutes: z
+    .number()
+    .int()
+    .min(UPSTREAM_SYNC_INTERVAL_MIN_MINUTES)
+    .max(UPSTREAM_SYNC_INTERVAL_MAX_MINUTES)
+    .optional(),
   request_size_limit_enabled: z.boolean().optional(),
   cors_enabled: z.boolean().optional(),
   icp_filing_number: z.string().max(200).optional(),

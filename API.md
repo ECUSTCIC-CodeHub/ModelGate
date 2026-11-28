@@ -681,6 +681,8 @@ POST /api/ollama/sk-gw-xxxxx/v1/chat/completions
     "announcement_content": "",
     "access_guide_notice": "",
     "webhook_secret": "",
+    "upstream_sync_enabled": 0,
+    "upstream_sync_interval_minutes": 60,
     "cors_enabled": 0,
     "icp_filing_number": "",
     "public_security_filing_number": "",
@@ -729,6 +731,8 @@ POST /api/ollama/sk-gw-xxxxx/v1/chat/completions
   "ua_restrictions": "[]",
   "log_retention_days": 0,
   "log_auto_cleanup_enabled": 0,
+  "upstream_sync_enabled": false,
+  "upstream_sync_interval_minutes": 60,
   "request_size_limit_enabled": true,
   "theme_color": "#00518f",
   "feedback_url": "https://cnb.cool/{repo}/-/issues/new/choose",
@@ -782,6 +786,8 @@ POST /api/ollama/sk-gw-xxxxx/v1/chat/completions
 | ua_restrictions | string | 全站 User-Agent 限制规则 JSON 数组，留空或 `[]` 表示不限制（完整版功能，最长 20000 字符） |
 | log_retention_days | number | 请求日志（`logs`）与邮件发送日志（`email_send_log`）的保留天数，0 表示不清理（0-3650）；超过保留期的失败邮件记录会被自动删除，无法再经「重发失败邮件」补发 |
 | log_auto_cleanup_enabled | boolean | 是否启用**定时**自动清理，默认 `false`。关闭时保留天数不生效，只能用「立即清理」手动触发。设为 `true` 时合并后的保留天数必须大于 0，否则返回 400 |
+| upstream_sync_enabled | boolean | 是否开启上游模型定时同步，默认 `false`。开启后后台定时任务每轮对全部启用（未删除）渠道拉取上游 `/models`，把本地缺失的模型自动创建（`alias` 与 `real_model` 同名），并写入开启「自动接收新模型」且已启用、未删除的用户组白名单；单渠道失败只记录服务端日志，不影响其它渠道与后续轮次。定时任务在网关进程内运行，按项目的单实例部署前提设计 |
+| upstream_sync_interval_minutes | int | 定时同步间隔（分钟，10-1440，默认 60）。任务每分钟检查一次「距上次运行是否已到间隔」，每轮开始前重读设置，因此开关与间隔保存后下一轮即生效；关闭开关时不执行自动同步。网关进程启动后的首轮不等待间隔；关闭后再开启时按上次运行时间节流 |
 | request_size_limit_enabled | boolean | 是否限制网关推理接口的请求体大小，默认 true。开启时上限 50MB，超限返回 413；关闭后不限制。该键默认不落库，首次保存后才写入 |
 | model_status_light_1_hours | int | 模型列表成功率状态灯配置项 1 的统计时长（小时，1-168，默认 1） |
 | model_status_light_2_hours | int | 模型列表成功率状态灯配置项 2 的统计时长（小时，1-168，默认 2） |
@@ -2070,9 +2076,11 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 
 > 探测使用渠道自身配置的 `base_url`、`api_key`、`user_agent`、`proxy_url`、`custom_headers`，请求体不需要也不接受这些字段（避免密钥回传）。
 >
-> 判定规则：以 `real_model` 与 `alias` 归一化（去首尾空格、忽略大小写）后是否已在本地存在为准。新建模型的 `alias` 与 `real_model` 默认同名，默认上游协议取渠道支持的第一个协议，`is_public` 缺省沿用系统设置 `default_model_is_public`。
+> 判定规则：以 `real_model` 与 `alias` 归一化（去首尾空格、忽略大小写）后是否已在本地存在为准。新建模型的 `alias` 与 `real_model` 默认同名，默认上游协议取渠道支持的第一个协议，`is_public` 缺省沿用系统设置 `default_model_is_public`，`enabled` 跟随渠道（渠道禁用时新建模型为禁用态）。
 >
-> 创建后若存在开启「自动接收新模型」（`auto_whitelist_models=1`）的用户组，非公开模型别名会自动追加到这些组的模型白名单（仅并集追加，不覆盖已有别名）。
+> 上游返回 `*`（通配兜底模型别名）时不会自动创建：兜底模型会放开任意模型选路，需要时由管理员在模型管理中显式创建。
+>
+> 创建后若存在开启「自动接收新模型」（`auto_whitelist_models=1`）、已启用且未删除的用户组，非公开模型别名会自动追加到这些组的模型白名单（仅并集追加，不覆盖已有别名）。
 
 **请求体:**
 
@@ -2111,7 +2119,7 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 
 | 字段 | 类型 | 说明 |
 |:---|:---|:---|
-| upstream_count | int | 上游返回并去重后的模型数 |
+| upstream_count | int | 上游返回并去重后的模型数（已排除通配别名 `*`） |
 | local_count | int | 该渠道下未删除的模型总数 |
 | missing | string[] | 上游有、但本地 `real_model` 与 `alias` 都未引用的模型 ID |
 
@@ -2142,9 +2150,138 @@ OIDC 身份组在每次登录或绑定账号时都会**重新评估**：若 Clai
 
 | 状态码 | 说明 |
 |:---|:---|
-| 400 | 请求参数不正确 / 没有可同步的模型（传入的 ids 与缺失项无交集 / 显式传了空数组） |
+| 400 | 请求参数不正确 / 请选择要同步的模型（`dry_run=false` 且显式传空数组）/ 没有可同步的模型（传入的 `ids` 全部不在缺失项内，或缺失项已被并发同步补齐） |
 | 404 | 渠道不存在 |
 | 502 | 请求上游失败、上游返回非 2xx、上游响应非合法 JSON、未解析到任何模型 ID（此时不会修改任何数据） |
+
+### POST /api/admin/channels/sync-models
+
+逐渠道拉取上游 `/models`，把本地尚未创建的模型批量创建，并写入开启「自动接收新模型」的用户组白名单。
+
+**认证:** 管理员，仅限 Web 会话
+
+> 定时任务在 `upstream_sync_enabled` 开启时执行同一套逻辑，但只覆盖启用渠道；本接口用于手动全量或指定渠道触发。
+>
+> 探测使用各渠道自身配置的 `base_url`、`api_key`、`user_agent`、`proxy_url`、`custom_headers`，请求体不需要也不接受这些字段（避免密钥回传）。
+>
+> 判定规则：以 `real_model` 与 `alias` 归一化（去首尾空格、忽略大小写）后是否已在本地存在为准。新建模型的 `alias` 与 `real_model` 默认同名，默认上游协议取渠道支持的第一个协议，`enabled` 跟随渠道（渠道禁用时新建模型为禁用态）；`is_public` 缺省沿用系统设置 `default_model_is_public`，也可用请求体 `is_public` 覆盖。
+>
+> 上游返回 `*`（通配兜底模型别名）时不会自动创建：兜底模型会放开任意模型选路，需要时由管理员在模型管理中显式创建。
+>
+> 创建后若存在开启「自动接收新模型」（`auto_whitelist_models=1`）、已启用且未删除的用户组，非公开模型别名会自动追加到这些组的模型白名单（仅并集追加，不覆盖已有别名）。
+
+**请求体:**
+
+```json
+{ "dry_run": false, "channel_ids": [2, 5], "is_public": false }
+```
+
+| 字段 | 类型 | 必填 | 默认值 | 说明 |
+|:---|:---|:---|:---|:---|
+| dry_run | boolean | 否 | true | true 只返回各渠道缺失项，不写库；false 按缺失项创建模型并写入白名单 |
+| channel_ids | int[] | 否 | 全部启用渠道 | 限定要同步的渠道，1-500 个；**显式传空数组返回 400**（不会退化成「全部」）。指定的渠道即使已禁用也会被同步，此时新建模型为禁用态 |
+| is_public | boolean | 否 | 系统设置 `default_model_is_public` | 覆盖新建模型的可见性 |
+
+**预览响应 (200):**
+
+```json
+{
+  "message": "已探测 2 个渠道。",
+  "data": {
+    "dry_run": true,
+    "channel_count": 2,
+    "failed_channels": 0,
+    "created": 0,
+    "results": [
+      {
+        "channel_id": 2,
+        "channel_name": "openai-main",
+        "ok": true,
+        "message": "发现 2 个待同步模型。",
+        "upstream_count": 42,
+        "local_count": 15,
+        "missing": ["o3-mini", "gpt-4.1"]
+      },
+      {
+        "channel_id": 5,
+        "channel_name": "azure-backup",
+        "ok": true,
+        "message": "上游模型与本地一致。",
+        "upstream_count": 20,
+        "local_count": 20,
+        "missing": []
+      }
+    ]
+  }
+}
+```
+
+**执行响应 (200):**
+
+```json
+{
+  "message": "已同步 3 个模型，覆盖 2 个渠道。",
+  "data": {
+    "dry_run": false,
+    "channel_count": 2,
+    "failed_channels": 0,
+    "created": 3,
+    "results": [
+      {
+        "channel_id": 2,
+        "channel_name": "openai-main",
+        "ok": true,
+        "message": "已同步创建 2 个模型。",
+        "created": 2,
+        "whitelisted_groups": 1
+      },
+      {
+        "channel_id": 5,
+        "channel_name": "azure-backup",
+        "ok": true,
+        "message": "已同步创建 1 个模型。",
+        "created": 1,
+        "whitelisted_groups": 0
+      }
+    ]
+  }
+}
+```
+
+| 字段 | 类型 | 说明 |
+|:---|:---|:---|
+| dry_run | boolean | 本次是否为预览 |
+| channel_count | int | 实际处理的渠道数（含失败项） |
+| failed_channels | int | `ok=false` 的渠道数 |
+| created | int | 本次创建的模型总数，`dry_run` 时恒为 0 |
+| results | object[] | 各渠道的处理结果，按渠道 ID 升序 |
+
+`results` 每项字段：
+
+| 字段 | 类型 | 说明 |
+|:---|:---|:---|
+| channel_id | int | 渠道 ID |
+| channel_name | string | 渠道名称 |
+| ok | boolean | 该渠道是否处理成功 |
+| message | string | 该渠道的结果说明；失败时为上游错误或异常描述 |
+| upstream_count | int | 上游返回并去重后的模型数（已排除通配别名 `*`，仅 `dry_run` 项返回） |
+| local_count | int | 该渠道下未删除的模型总数（仅 `dry_run` 项返回） |
+| missing | string[] | 上游有、但本地 `real_model` 与 `alias` 都未引用的模型 ID（仅 `dry_run` 项返回） |
+| created | int | 该渠道本次创建的模型数（仅执行项返回） |
+| whitelisted_groups | int | 该渠道被更新白名单的用户组数量（仅执行项返回） |
+
+> 渠道级失败不中断整体：上游拉取失败、预览阶段异常与创建时的执行异常都记为该渠道 `ok=false`，其余渠道继续处理；执行模式下一旦有渠道失败，`message` 变为 `已同步 X 个模型，N 个渠道失败。`（`dry_run` 的 `message` 固定为 `已探测 N 个渠道。`）。
+>
+> `dry_run` 项返回 `upstream_count` / `local_count` / `missing`，执行项返回 `created` / `whitelisted_groups`，两组字段互不重叠；失败的渠道只有 `channel_id` / `channel_name` / `ok` / `message`。
+>
+> 预览已确认无缺失的渠道在执行模式下 `ok=true`，`message` 为 `上游模型与本地一致。`，不返回 `created` / `whitelisted_groups`；只有在「预览有缺失、写入前重算时被其它同步抢先补齐」时才返回 `缺失模型已被并发同步补齐。`
+
+**错误:**
+
+| 状态码 | 说明 |
+|:---|:---|
+| 400 | 请求参数不正确 / 请选择要同步的渠道（显式传空数组） |
+| 404 | 没有可同步的渠道（`channel_ids` 指定的渠道都不存在或已删除，或没有任何启用渠道） |
 
 ---
 
