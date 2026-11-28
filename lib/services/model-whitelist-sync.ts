@@ -63,11 +63,8 @@ const enqueue = createSerialQueue();
 
 // 把若干别名补进所有开启「自动接收新模型」的用户组白名单。
 // 只做并集追加，绝不覆盖组已有白名单；已有该别名的组不写库（幂等）。
-// 传入 tx 时复用调用方事务（由调用方保证串行），否则入队执行。
-export async function syncAutoWhitelistAliases(
-  aliases: string[],
-  tx?: TransactionContext,
-): Promise<AutoWhitelistResult> {
-  if (tx) return runSync(tx, aliases);
+// 所有写者都必须走这条队列：渠道创建、单模型创建与上游同步会并发追加同一批组白名单，
+// 读改写交错就会后写覆盖前写；因此不提供绕过队列的事务参数。
+export async function syncAutoWhitelistAliases(aliases: string[]): Promise<AutoWhitelistResult> {
   return enqueue(() => runSync(gatewayDb, aliases));
 }

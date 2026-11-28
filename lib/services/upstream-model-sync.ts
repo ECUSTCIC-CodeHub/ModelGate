@@ -1,0 +1,174 @@
+import { gatewayDb } from "@/lib/core/db";
+import { getGatewaySettings } from "@/lib/core/settings";
+import { fetchUpstreamModelIds } from "@/lib/gateway/upstream-model-list";
+import { parseCustomHeaders } from "@/lib/gateway/custom-headers";
+import { parseSupportedProtocols, stringifySupportedProtocols } from "@/lib/gateway/protocols";
+import { disableExpiredModels } from "@/lib/gateway/model-expiry";
+import { syncAutoWhitelistAliases } from "@/lib/services/model-whitelist-sync";
+import { diffMissingModels } from "@/lib/services/model-cleanup";
+import { createSerialQueue } from "@/lib/shared/async-queue";
+
+export type SyncableChannelRow = {
+  id: number;
+  name: string;
+  base_url: string;
+  api_key: string | null;
+  user_agent: string | null;
+  proxy_url: string | null;
+  custom_headers: string | null;
+  supported_protocols: string;
+  enabled: number;
+};
+
+export const SYNCABLE_CHANNEL_COLUMNS = "id, name, base_url, api_key, user_agent, proxy_url, custom_headers, supported_protocols, enabled";
+
+// 批量同步与定时任务共用的渠道加载：onlyEnabled 只取启用渠道；指定 ids 时按 ids 精确加载（含禁用渠道）
+export async function loadSyncableChannels(
+  options: { channelIds?: number[]; onlyEnabled?: boolean } = {},
+): Promise<SyncableChannelRow[]> {
+  const conditions = ["deleted_at IS NULL"];
+  const params: number[] = [];
+  if (options.onlyEnabled) conditions.push("enabled = 1");
+  if (options.channelIds) {
+    // 显式空数组表示「一个渠道都不选」，不能落回「未指定 = 全部」
+    if (options.channelIds.length === 0) return [];
+    conditions.push(`id IN (${options.channelIds.map(() => "?").join(", ")})`);
+    params.push(...options.channelIds);
+  }
+  return gatewayDb.query<SyncableChannelRow>(
+    `SELECT ${SYNCABLE_CHANNEL_COLUMNS} FROM channels WHERE ${conditions.join(" AND ")} ORDER BY id`,
+    params,
+  );
+}
+
+// 缺失模型概览，供预览接口返回
+export type MissingModelsPreview = {
+  channel_id: number;
+  channel_name: string;
+  upstream_count: number;
+  local_count: number;
+  missing: string[];
+};
+
+// 同步执行结果：models 为新创建的模型行
+export type SyncModelsResult = {
+  created: number;
+  whitelisted_aliases: number;
+  whitelisted_groups: number;
+  models: unknown[];
+};
+
+const NO_CREATED: { ids: number[]; whitelist: { aliases: string[]; groups: number } } = {
+  ids: [],
+  whitelist: { aliases: [], groups: 0 },
+};
+
+// 同一渠道的两次并发同步会读同一份旧快照后各自插入，产生重复映射；建库动作入队串行，
+// 后一次在队列内重新读取本地模型即可看到前一次的结果。全局共享一条队列，
+// 批量同步与单渠道同步、定时触发之间也互斥。
+const enqueueCreate = createSerialQueue();
+
+// 拉取上游并对比本地，返回缺失项概览；不写库。
+export async function previewMissingModels(channel: SyncableChannelRow): Promise<MissingModelsPreview & { error?: string }> {
+  const upstream = await fetchUpstreamModelIds({
+    baseUrl: channel.base_url,
+    apiKey: channel.api_key,
+    userAgent: channel.user_agent,
+    proxyUrl: channel.proxy_url,
+    customHeaders: parseCustomHeaders(channel.custom_headers),
+  });
+  if (!upstream.ok) return { channel_id: channel.id, channel_name: channel.name, upstream_count: 0, local_count: 0, missing: [], error: upstream.message };
+
+  // 上游返回 `*` 时忽略整条：它对应网关的通配兜底模型，自动创建等于放开任意模型选路，
+  // 且留在缺失项里会让每轮同步都判定「有缺失」却永远建不出来
+  const upstreamIds = upstream.ids.filter((id) => id.trim() !== "*");
+  const localModels = await gatewayDb.query<{ alias: string; real_model: string }>(
+    "SELECT alias, real_model FROM models WHERE channel_id = ? AND deleted_at IS NULL",
+    [channel.id],
+  );
+  return {
+    channel_id: channel.id,
+    channel_name: channel.name,
+    upstream_count: upstreamIds.length,
+    local_count: localModels.length,
+    missing: diffMissingModels(localModels, upstreamIds),
+  };
+}
+
+// 把 ids 限定内的缺失模型批量创建并触发自动白名单。
+// requestedIds 只允许包含缺失项；空数组的「未指定 = 全部」语义校验归调用方。
+// loadModels=false 时跳过回查新模型行，供只关心数量的批量与定时调用方使用。
+// 返回 null 表示队列内重算后已无可创建模型（缺失项被并发同步补齐）。
+export async function executeMissingModelSync(
+  channel: SyncableChannelRow,
+  missing: string[],
+  options: { requestedIds?: string[]; isPublicOverride?: boolean; loadModels?: boolean },
+): Promise<SyncModelsResult | null> {
+  const requested = options.requestedIds && options.requestedIds.length > 0
+    ? new Set(options.requestedIds.map((value) => value.trim().toLowerCase()))
+    : null;
+  const allowed = new Set(missing.map((value) => value.trim().toLowerCase()));
+  if (requested) {
+    for (const key of requested) {
+      if (!allowed.has(key)) throw new Error(`模型 ${key} 不在缺失项内`);
+    }
+  }
+
+  const isPublic = options.isPublicOverride ?? (await getGatewaySettings()).default_model_is_public === 1;
+  const channelProtocols = parseSupportedProtocols(channel.supported_protocols);
+  const upstreamProtocol = channelProtocols[0] ?? "chat_completions";
+  const supportedProtocolsJson = stringifySupportedProtocols(channelProtocols);
+  const modelEnabled = channel.enabled === 1 ? 1 : 0;
+
+  const created = await enqueueCreate(async () => {
+    // 队列内基于本次缺失项重算本地侧（不再重新拉上游）；并发同步（重复点击、定时与手动撞车）
+    // 后来者在队列内能看到前者已落库的行并跳过，重复防护依然成立
+    const current = await gatewayDb.query<{ alias: string; real_model: string }>(
+      "SELECT alias, real_model FROM models WHERE channel_id = ? AND deleted_at IS NULL",
+      [channel.id],
+    );
+    const toCreate = diffMissingModels(current, missing)
+      .map((value) => value.trim())
+      // 上游返回的通配别名 `*` 会变成网关的兜底模型，自动创建等于放开任意模型选路；
+      // 需要兜底模型时由管理员在模型管理里显式创建
+      .filter((value) => value !== "*")
+      .filter((value) => !requested || requested.has(value.toLowerCase()));
+    if (toCreate.length === 0) return NO_CREATED;
+
+    // 模型创建走事务；白名单写入必须留在事务外、走 model-whitelist-sync 自己的串行队列：
+    // 渠道创建与单模型创建同样通过该队列写同一批组白名单，绕过队列会让「读组白名单-追加-回写」
+    // 与它们交错，后写覆盖前写。两者都在本文件的创建队列内，顺序稳定。
+    const createdIds = await gatewayDb.transaction(async (tx) => {
+      const ids: number[] = [];
+      for (const realModel of toCreate) {
+        const res = await tx.execute(
+          `INSERT INTO models (alias, real_model, channel_id, upstream_protocol, supported_protocols, copilot_compatibility, supports_vision, is_public, enabled, weight, token_multiplier, request_multiplier, max_concurrency, quota_mode)
+           VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, 1, 1, 1, 0, 'follow_group')`,
+          [realModel, realModel, channel.id, upstreamProtocol, supportedProtocolsJson, isPublic ? 1 : 0, modelEnabled],
+        );
+        ids.push(Number(res.lastInsertRowid));
+      }
+      await disableExpiredModels(tx);
+      return ids;
+    });
+
+    // 自动白名单只补「非公开」的别名；公开模型不受白名单限制，内部已按 is_public 过滤
+    const whitelist = await syncAutoWhitelistAliases(toCreate);
+    return { ids: createdIds, whitelist };
+  });
+
+  if (created.ids.length === 0) return null;
+
+  const models = options.loadModels === false
+    ? []
+    : await gatewayDb.query(
+      `SELECT * FROM models WHERE id IN (${created.ids.map(() => "?").join(", ")}) AND deleted_at IS NULL`,
+      created.ids,
+    );
+  return {
+    created: created.ids.length,
+    whitelisted_aliases: created.whitelist.aliases.length,
+    whitelisted_groups: created.whitelist.groups,
+    models,
+  };
+}
