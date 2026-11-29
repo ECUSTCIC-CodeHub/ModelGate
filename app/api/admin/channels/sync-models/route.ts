@@ -4,7 +4,7 @@ import { z } from "zod";
 import { ensureAdminWeb } from "@/lib/auth/guards";
 import { jsonError, jsonOk } from "@/lib/core/http";
 import { readJsonBodyCapped } from "@/lib/core/request-body";
-import { previewMissingModels, executeMissingModelSync, loadSyncableChannels } from "@/lib/services/upstream-model-sync";
+import { previewMissingModels, executeMissingModelSync, executeStaleModelPrune, loadSyncableChannels } from "@/lib/services/upstream-model-sync";
 
 const bodySchema = z.object({
   dry_run: z.boolean().optional().default(true),
@@ -26,6 +26,7 @@ type ChannelSyncResult = {
   missing?: string[];
   excluded_count?: number;
   created?: number;
+  deleted?: number;
   whitelisted_groups?: number;
 };
 
@@ -58,6 +59,7 @@ export async function POST(request: Request) {
 
   const results: ChannelSyncResult[] = [];
   let totalCreated = 0;
+  let totalDeleted = 0;
 
   for (const channel of channels) {
     try {
@@ -89,9 +91,25 @@ export async function POST(request: Request) {
         continue;
       }
 
+      // 与定时任务一致：先删上游已下架的模型，再创建缺失项。批量手动同步同样全自动，
+      // 否则「同步」与「清理」要分两次点，语义割裂
+      let deleted = 0;
+      if (preview.stale.length > 0) {
+        const pruned = await executeStaleModelPrune(channel, preview.stale);
+        deleted = pruned.deleted;
+        totalDeleted += pruned.deleted;
+      }
+
       // 预览已确认无缺失时不再进队列：否则会走成「缺失模型已被并发同步补齐」的提示
       if (preview.missing.length === 0) {
-        results.push({ channel_id: channel.id, channel_name: channel.name, ok: true, message: consistentMessage, excluded_count: preview.excluded_count });
+        results.push({
+          channel_id: channel.id,
+          channel_name: channel.name,
+          ok: true,
+          message: deleted > 0 ? `已删除 ${deleted} 个上游已下架模型。` : consistentMessage,
+          excluded_count: preview.excluded_count,
+          deleted,
+        });
         continue;
       }
 
@@ -100,7 +118,7 @@ export async function POST(request: Request) {
         loadModels: false,
       });
       if (!result) {
-        results.push({ channel_id: channel.id, channel_name: channel.name, ok: true, message: "缺失模型已被并发同步补齐。", excluded_count: preview.excluded_count });
+        results.push({ channel_id: channel.id, channel_name: channel.name, ok: true, message: deleted > 0 ? `已删除 ${deleted} 个上游已下架模型，缺失模型已被并发同步补齐。` : "缺失模型已被并发同步补齐。", excluded_count: preview.excluded_count, deleted });
         continue;
       }
       totalCreated += result.created;
@@ -108,8 +126,9 @@ export async function POST(request: Request) {
         channel_id: channel.id,
         channel_name: channel.name,
         ok: true,
-        message: `已同步创建 ${result.created} 个模型。`,
+        message: deleted > 0 ? `已同步创建 ${result.created} 个模型，删除 ${deleted} 个上游已下架模型。` : `已同步创建 ${result.created} 个模型。`,
         created: result.created,
+        deleted,
         whitelisted_groups: result.whitelisted_groups,
         excluded_count: preview.excluded_count,
       });
@@ -125,12 +144,16 @@ export async function POST(request: Request) {
 
   const failed = results.filter((item) => !item.ok).length;
   const totalExcluded = results.reduce((sum, item) => sum + (item.excluded_count ?? 0), 0);
+  const changeParts = [
+    totalCreated > 0 ? `新建 ${totalCreated} 个` : "",
+    totalDeleted > 0 ? `删除 ${totalDeleted} 个` : "",
+  ].filter(Boolean).join("、");
   const message = parsed.data.dry_run
     ? `已探测 ${results.length} 个渠道。`
     : failed > 0
-      ? `已同步 ${totalCreated} 个模型，${failed} 个渠道失败。`
-      : totalCreated > 0
-        ? `已同步 ${totalCreated} 个模型，覆盖 ${results.length} 个渠道。`
+      ? `已同步 ${totalCreated} 个模型、删除 ${totalDeleted} 个，${failed} 个渠道失败。`
+      : changeParts
+        ? `已${changeParts}模型，覆盖 ${results.length} 个渠道。`
         : totalExcluded > 0
           ? `上游缺失的 ${totalExcluded} 个模型已被自动同步排除名单过滤，覆盖 ${results.length} 个渠道。`
           : `上游模型与本地一致，覆盖 ${results.length} 个渠道。`;
@@ -142,6 +165,7 @@ export async function POST(request: Request) {
       channel_count: results.length,
       failed_channels: failed,
       created: parsed.data.dry_run ? 0 : totalCreated,
+      deleted: parsed.data.dry_run ? 0 : totalDeleted,
       results,
     },
   });

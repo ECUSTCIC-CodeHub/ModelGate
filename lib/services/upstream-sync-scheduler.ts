@@ -3,6 +3,7 @@ import { clampUpstreamSyncIntervalMinutes } from "@/lib/shared/utils";
 import { parseAutoSyncExcludesResult } from "@/lib/gateway/channel-sync-exclude";
 import {
   executeMissingModelSync,
+  executeStaleModelPrune,
   loadSyncableChannels,
   previewMissingModels,
   type SyncableChannelRow,
@@ -22,17 +23,19 @@ type UpstreamSyncRoundSummary = {
   failedChannels: number;
   skippedChannels: number;
   created: number;
+  deleted: number;
 };
 
 // 同一份异常名单只打一次错误日志：名单修好前每轮都重复报错只会淹没日志
 const reportedDirtyExcludes = new Set<string>();
 
-// 单轮同步：只处理「参与定时同步」的启用渠道，逐渠道「拉上游 -> 有缺失才写库」。单渠道失败只记录日志，
-// 不影响其它渠道；模型创建与白名单写入由共享服务内部的串行队列与事务保证幂等。
+// 单轮同步：只处理「参与定时同步」的启用渠道，逐渠道「拉上游 -> 有缺失才创建 / 有下架才删除」。
+// 单渠道失败只记录日志，不影响其它渠道；模型创建与白名单写入由共享服务内部的串行队列与事务保证幂等。
 async function runUpstreamSyncRound(channels: SyncableChannelRow[]): Promise<UpstreamSyncRoundSummary> {
   let failedChannels = 0;
   let skippedChannels = 0;
   let created = 0;
+  let deleted = 0;
 
   for (const channel of channels) {
     try {
@@ -55,6 +58,17 @@ async function runUpstreamSyncRound(channels: SyncableChannelRow[]): Promise<Ups
         console.error(`[upstream-sync] 渠道 ${channel.id}（${channel.name}）拉取上游模型失败：${preview.error}`);
         continue;
       }
+
+      // 先删后建：上游已下架的模型软删除（复用 softDeleteModels，别名无其它启用实例时同步清理白名单），
+      // 再创建缺失项。两者共用同一份上游列表，避免同一轮里刚建的模型又被当成「本地多余」。
+      if (preview.stale.length > 0) {
+        const pruned = await executeStaleModelPrune(channel, preview.stale);
+        deleted += pruned.deleted;
+        if (pruned.deleted > 0) {
+          console.log(`[upstream-sync] 渠道 ${channel.id}（${channel.name}）删除 ${pruned.deleted} 个上游已下架模型，清理 ${pruned.aliases_cleaned} 个别名白名单`);
+        }
+      }
+
       // preview.missing 已在共享层按渠道排除名单过滤
       if (preview.missing.length === 0) continue;
 
@@ -68,7 +82,7 @@ async function runUpstreamSyncRound(channels: SyncableChannelRow[]): Promise<Ups
     }
   }
 
-  return { channelCount: channels.length, failedChannels, skippedChannels, created };
+  return { channelCount: channels.length, failedChannels, skippedChannels, created, deleted };
 }
 
 function scheduleTick(delayMs: number) {
@@ -98,9 +112,9 @@ async function tick(): Promise<void> {
     // 否则每轮都失败会退化成每分钟重试一遍所有渠道。
     lastRunStartedAt = Date.now();
     const summary = await runUpstreamSyncRound(channels);
-    if (summary.created > 0 || summary.failedChannels > 0 || summary.skippedChannels > 0) {
+    if (summary.created > 0 || summary.deleted > 0 || summary.failedChannels > 0 || summary.skippedChannels > 0) {
       console.log(
-        `[upstream-sync] 本轮完成：${summary.channelCount} 个渠道，新建 ${summary.created} 个模型，失败 ${summary.failedChannels} 个渠道`
+        `[upstream-sync] 本轮完成：${summary.channelCount} 个渠道，新建 ${summary.created} 个模型，删除 ${summary.deleted} 个模型，失败 ${summary.failedChannels} 个渠道`
         + (summary.skippedChannels > 0 ? `，跳过 ${summary.skippedChannels} 个渠道（排除名单异常）` : ""),
       );
     }

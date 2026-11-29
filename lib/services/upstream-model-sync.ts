@@ -5,7 +5,8 @@ import { parseCustomHeaders } from "@/lib/gateway/custom-headers";
 import { parseSupportedProtocols, stringifySupportedProtocols } from "@/lib/gateway/protocols";
 import { disableExpiredModels } from "@/lib/gateway/model-expiry";
 import { syncAutoWhitelistAliases } from "@/lib/services/model-whitelist-sync";
-import { diffMissingModels } from "@/lib/services/model-cleanup";
+import { softDeleteModels } from "@/lib/services/soft-delete-service";
+import { diffChannelModels, diffMissingModels, type StaleModel } from "@/lib/services/model-cleanup";
 import { createSerialQueue } from "@/lib/shared/async-queue";
 import { isAutoSyncExcluded, parseAutoSyncExcludesResult } from "@/lib/gateway/channel-sync-exclude";
 
@@ -55,6 +56,8 @@ export type MissingModelsPreview = {
   missing: string[];
   // 因排除名单被过滤掉的缺失项数量（missing 为前扣除）
   excluded_count: number;
+  // 上游已不存在、可自动删除的本地模型（已剔除通配兜底与排除名单命中项）
+  stale: StaleModel[];
 };
 
 // 同步执行结果：models 为新创建的模型行
@@ -63,6 +66,12 @@ export type SyncModelsResult = {
   whitelisted_aliases: number;
   whitelisted_groups: number;
   models: unknown[];
+};
+
+// 自动清理结果：deleted 为软删除的模型数，aliasesCleaned 为从白名单移除的别名数
+export type PruneModelsResult = {
+  deleted: number;
+  aliases_cleaned: number;
 };
 
 const NO_CREATED: { ids: number[]; whitelist: { aliases: string[]; groups: number } } = {
@@ -90,6 +99,7 @@ export async function previewMissingModels(
       local_count: 0,
       missing: [],
       excluded_count: 0,
+      stale: [],
       error: "渠道的自动同步排除名单无法解析，请先修正或清空该字段",
       error_status: 400,
     };
@@ -102,17 +112,23 @@ export async function previewMissingModels(
     proxyUrl: channel.proxy_url,
     customHeaders: parseCustomHeaders(channel.custom_headers),
   });
-  if (!upstream.ok) return { channel_id: channel.id, channel_name: channel.name, upstream_count: 0, local_count: 0, missing: [], excluded_count: 0, error: upstream.message };
+  if (!upstream.ok) return { channel_id: channel.id, channel_name: channel.name, upstream_count: 0, local_count: 0, missing: [], excluded_count: 0, stale: [], error: upstream.message };
 
   // 上游返回 `*` 时忽略整条：它对应网关的通配兜底模型，自动创建等于放开任意模型选路，
   // 且留在缺失项里会让每轮同步都判定「有缺失」却永远建不出来
   const upstreamIds = upstream.ids.filter((id) => id.trim() !== "*");
-  const localModels = await gatewayDb.query<{ alias: string; real_model: string }>(
-    "SELECT alias, real_model FROM models WHERE channel_id = ? AND deleted_at IS NULL",
+  const localModels = await gatewayDb.query<{ id: number; alias: string; real_model: string; enabled: number }>(
+    "SELECT id, alias, real_model, enabled FROM models WHERE channel_id = ? AND deleted_at IS NULL",
     [channel.id],
   );
   const missingBeforeExclude = diffMissingModels(localModels, upstreamIds);
   const missing = missingBeforeExclude.filter((id) => !isAutoSyncExcluded(id, excludeConfig.patterns));
+  // 清理侧与创建侧共用同一份上游列表：diffChannelModels 已跳过通配兜底模型，
+  // 这里再把排除名单命中的本地模型剔掉——排除名单对「创建」和「删除」同时生效，
+  // 管理员手动维护的模型不会被自动清理带走。
+  const stale = diffChannelModels(localModels, upstreamIds).stale
+    .filter((model) => !isAutoSyncExcluded(model.real_model, excludeConfig.patterns)
+      && !isAutoSyncExcluded(model.alias, excludeConfig.patterns));
   return {
     channel_id: channel.id,
     channel_name: channel.name,
@@ -120,6 +136,7 @@ export async function previewMissingModels(
     local_count: localModels.length,
     missing,
     excluded_count: missingBeforeExclude.length - missing.length,
+    stale,
   };
 }
 
@@ -204,4 +221,25 @@ export async function executeMissingModelSync(
     whitelisted_groups: created.whitelist.groups,
     models,
   };
+}
+
+// 软删除上游已不存在的模型。候选来自 previewMissingModels 的 stale（已剔除通配与排除名单），
+// 这里再按渠道 + 未删除复核一次 id，避免预览与删除之间模型被改动导致误删。
+// 复用 softDeleteModels：它会在别名已无其它启用实例时同步从用户组/用户白名单移除。
+export async function executeStaleModelPrune(
+  channel: SyncableChannelRow,
+  stale: StaleModel[],
+): Promise<PruneModelsResult> {
+  const ids = [...new Set(stale.map((model) => model.id))];
+  if (ids.length === 0) return { deleted: 0, aliases_cleaned: 0 };
+
+  const placeholders = ids.map(() => "?").join(", ");
+  const owned = await gatewayDb.query<{ id: number }>(
+    `SELECT id FROM models WHERE channel_id = ? AND deleted_at IS NULL AND id IN (${placeholders})`,
+    [channel.id, ...ids],
+  );
+  if (owned.length === 0) return { deleted: 0, aliases_cleaned: 0 };
+
+  const result = await softDeleteModels(owned.map((row) => row.id));
+  return { deleted: result.deleted, aliases_cleaned: result.aliasesCleaned };
 }
