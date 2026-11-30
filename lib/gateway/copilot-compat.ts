@@ -87,21 +87,139 @@ function normalizePseudoToolArgumentValue(value: string) {
   return markdownLink?.[1] ?? decoded;
 }
 
+// 原正则 /<parameter...>([\s\S]*?)<\/parameter>/g 在「大量 <parameter= 但无 </parameter>」的
+// 畸形输入上会灾难性回溯（O(n^2)）。注意：即便把值捕获改成 indexOf，只要开标签仍用带 g 的
+// exec，在 <parameter= 洪泛且无闭合时每轮 exec 都要重扫后缀，累计仍是 O(n^2)（实测 160KB 约 8s）。
+// 因此开标签定位也改纯 indexOf + 手写属性解析，游标单调前进、绝不回退，整体严格线性。
+const PARAMETER_OPEN_TAG = "<parameter";
+
+// 解析 <parameter\s*=\s*["']?NAME["']?\s*>。成功返回 { key, tagEnd }；失败返回 { scanEnd }，
+// scanEnd 为扫描停止位置，供调用方把游标推进到该处，保证整体严格线性（不会对同一后缀反复重扫）。
+// NAME 扫描在遇到 < 时也停止（合法 NAME 不含 <），避免「<parameter= 无 > 洪泛」时一路扫到串尾。
+function parseParameterOpenTag(raw: string, openIndex: number): { key: string; tagEnd: number } | { scanEnd: number } {
+  let i = openIndex + PARAMETER_OPEN_TAG.length;
+  const len = raw.length;
+  // \s*
+  while (i < len && /\s/.test(raw[i])) i += 1;
+  if (raw[i] !== "=") return { scanEnd: i };
+  i += 1;
+  // \s*
+  while (i < len && /\s/.test(raw[i])) i += 1;
+  // 可选引号
+  const quote = raw[i] === '"' || raw[i] === "'" ? raw[i] : "";
+  if (quote) i += 1;
+  // NAME: [^>\s"']+（与原正则一致，不含 < 停止，靠失败时 cursor=scanEnd 保证线性）
+  const nameStart = i;
+  while (i < len && raw[i] !== ">" && !/\s/.test(raw[i]) && raw[i] !== '"' && raw[i] !== "'") i += 1;
+  const key = raw.slice(nameStart, i).trim();
+  // 可选闭合引号
+  if (quote && raw[i] === quote) i += 1;
+  // \s*
+  while (i < len && /\s/.test(raw[i])) i += 1;
+  if (raw[i] !== ">") return { scanEnd: i };
+  return { key, tagEnd: i + 1 };
+}
+
 function parsePseudoToolArguments(raw: string) {
   const args: Record<string, string> = {};
-  const pattern = /<parameter\s*=\s*["']?([^>\s"']+)["']?\s*>([\s\S]*?)<\/parameter\s*>/g;
-  for (const match of raw.matchAll(pattern)) {
-    const key = match[1]?.trim();
-    if (key) args[key] = normalizePseudoToolArgumentValue(match[2] ?? "");
+  let cursor = 0;
+  while (true) {
+    const openIndex = raw.indexOf(PARAMETER_OPEN_TAG, cursor);
+    if (openIndex === -1) break;
+    const tag = parseParameterOpenTag(raw, openIndex);
+    if (!("tagEnd" in tag)) {
+      // 不是合法开标签：游标推进到扫描停止处（至少越过 <parameter），保证单调前进、整体线性
+      cursor = Math.max(tag.scanEnd, openIndex + PARAMETER_OPEN_TAG.length);
+      continue;
+    }
+    // 闭合标签必须是 </parameter\s*>（与原正则一致），否则不是有效对
+    const close = findParameterCloseTag(raw, tag.tagEnd);
+    if (!close) break;
+    if (tag.key) args[tag.key] = normalizePseudoToolArgumentValue(raw.slice(tag.tagEnd, close.tagStart));
+    cursor = close.tagEnd;
   }
   return JSON.stringify(args);
 }
 
+const PARAMETER_CLOSE_TAG = "</parameter";
+
+// 从 fromIndex 起找合法的 </parameter\s*>；返回 { tagStart, tagEnd } 或 null。游标只前进。
+function findParameterCloseTag(raw: string, fromIndex: number): { tagStart: number; tagEnd: number } | null {
+  let search = fromIndex;
+  while (true) {
+    const tagStart = raw.indexOf(PARAMETER_CLOSE_TAG, search);
+    if (tagStart === -1) return null;
+    let i = tagStart + PARAMETER_CLOSE_TAG.length;
+    while (i < raw.length && /\s/.test(raw[i])) i += 1;
+    if (raw[i] === ">") return { tagStart, tagEnd: i + 1 };
+    // 该 </parameter 后不是空白+>，不是合法闭合，从其后继续找
+    search = tagStart + PARAMETER_CLOSE_TAG.length;
+  }
+}
+
+// 原正则 /<tool_call...><function=NAME>([\s\S]*?)(?:<\/function...|<\/tool_call>)/ 在
+// 「大量 <tool_call 但无 >」或「大量 <tool_call> 但无闭合」的畸形输入上灾难性回溯（O(n^2)，
+// 实测 <tool_call 无 > 洪泛 160KB 约 5.4s）。注意：只要开标签仍用带 g 的 exec，即便值捕获
+// 改成 indexOf，每轮 exec 仍会重扫后缀。因此开标签定位全部改纯 indexOf + 手写解析，游标单调前进。
+const TOOL_CALL_OPEN = "<tool_call";
+const FUNCTION_OPEN = "<function";
+const FUNCTION_CLOSE = "</function";
+const TOOL_CALL_CLOSE = "</tool_call";
+
+// 从 pos 起跳过空白，返回第一个非空白位置。
+function skipWhitespace(raw: string, pos: number): number {
+  let i = pos;
+  while (i < raw.length && /\s/.test(raw[i])) i += 1;
+  return i;
+}
+
+// 解析 <function\s*=\s*["']?NAME["']?\s*>，返回 { name, tagEnd } 或 null。游标只前进。
+function parseFunctionOpenTag(raw: string, openIndex: number): { name: string; tagEnd: number } | null {
+  let i = skipWhitespace(raw, openIndex + FUNCTION_OPEN.length);
+  if (raw[i] !== "=") return null;
+  i = skipWhitespace(raw, i + 1);
+  const quote = raw[i] === '"' || raw[i] === "'" ? raw[i] : "";
+  if (quote) i += 1;
+  const nameStart = i;
+  while (i < raw.length && raw[i] !== ">" && !/\s/.test(raw[i]) && raw[i] !== '"' && raw[i] !== "'") i += 1;
+  const name = raw.slice(nameStart, i).trim();
+  // 名字必须非空（与原正则 [^>\s"']+ 一致），空名视为非法开标签
+  if (!name) return null;
+  if (quote && raw[i] === quote) i += 1;
+  i = skipWhitespace(raw, i);
+  if (raw[i] !== ">") return null;
+  return { name, tagEnd: i + 1 };
+}
+
 function parsePseudoToolCall(raw: string, index: number, policy: ToolNamePolicy): JsonRecord | null {
-  const match = raw.match(/<tool_call\b[^>]*>\s*<function\s*=\s*["']?([^>\s"']+)["']?\s*>([\s\S]*?)(?:<\/function(?:\s*=\s*[^>\s]+)?\s*>|<\/tool_call\s*>)/);
-  const rawName = match?.[1]?.trim();
-  const name = normalizeToolName(rawName, "", policy);
-  if (!match || !name) return null;
+  const openIndex = raw.indexOf(TOOL_CALL_OPEN);
+  if (openIndex === -1) return null;
+  // 词边界：<tool_call 之后不能再跟单词字符（否则 <tool_calls> 等不应匹配，与原正则 \b 一致）
+  const afterTag = openIndex + TOOL_CALL_OPEN.length;
+  if (afterTag < raw.length && /[A-Za-z0-9_]/.test(raw[afterTag])) return null;
+  // <tool_call 之后必须有一个 > 结束开标签；没有则整体失败（不回退重试，保持线性）
+  const toolGt = raw.indexOf(">", afterTag);
+  if (toolGt === -1) return null;
+  // 其后（仅跳过空白）必须紧跟 <function=NAME>，与原正则 <tool_call...>\s*<function...> 严格一致
+  const fnOpenIndex = skipWhitespace(raw, toolGt + 1);
+  if (!raw.startsWith(FUNCTION_OPEN, fnOpenIndex)) return null;
+  const fnTag = parseFunctionOpenTag(raw, fnOpenIndex);
+  if (!fnTag) return null;
+  const name = normalizeToolName(fnTag.name, "", policy);
+  if (!name) return null;
+
+  const valueStart = fnTag.tagEnd;
+  const fnCloseIndex = raw.indexOf(FUNCTION_CLOSE, valueStart);
+  const toolCloseIndex = raw.indexOf(TOOL_CALL_CLOSE, valueStart);
+  // 取两种闭合中更早出现的那个，语义与原正则的非贪婪分支一致
+  let valueEnd: number;
+  if (fnCloseIndex !== -1 && (toolCloseIndex === -1 || fnCloseIndex < toolCloseIndex)) {
+    valueEnd = fnCloseIndex;
+  } else if (toolCloseIndex !== -1) {
+    valueEnd = toolCloseIndex;
+  } else {
+    return null;
+  }
 
   return {
     index,
@@ -109,7 +227,7 @@ function parsePseudoToolCall(raw: string, index: number, policy: ToolNamePolicy)
     type: "function",
     function: {
       name,
-      arguments: parsePseudoToolArguments(match[2] ?? ""),
+      arguments: parsePseudoToolArguments(raw.slice(valueStart, valueEnd)),
     },
   };
 }
