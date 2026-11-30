@@ -13,10 +13,11 @@ export type ResolvedTokenUsage = {
   remoteTextTokens: number | null;
   remoteTotalTokens: number | null;
   remoteReasoningTokens: number | null;
-  localPromptTokens: number;
-  localCompletionTokens: number;
-  localReasoningTokens: number;
-  localTotalTokens: number;
+  // 懒求值下，上游有对应明细时本地计数不计算，用 null 表示"未计算"（区别于真实的 0）
+  localPromptTokens: number | null;
+  localCompletionTokens: number | null;
+  localReasoningTokens: number | null;
+  localTotalTokens: number | null;
   reasoningTokens: number;
   outputTpsTokens: number;
   cacheReadTokens: number | null;
@@ -31,18 +32,40 @@ function normalizeTokenCount(value: unknown, fallback: number) {
 
 export function resolveTokenUsage(options: {
   usage: IntermediateUsage | null | undefined;
-  localPromptTokens: number;
+  // 懒求值：仅在上游未返回 prompt_tokens 时才真正分词，避免每请求同步预计算大 prompt
+  localPromptTokens: () => number;
   completionText: string;
   reasoningText?: string;
   model: string;
 }): ResolvedTokenUsage {
-  const localCompletionTokens = Math.max(0, countTextTokens(options.completionText, options.model));
-  const localReasoningTokens = Math.max(0, countTextTokens(options.reasoningText ?? "", options.model));
-  const localTotalTokens = options.localPromptTokens + localCompletionTokens + localReasoningTokens;
+  // 输出侧分词同样懒求值 + 记忆化：上游给了 completion/reasoning 明细时无需本地分词
+  let completionCache: number | null = null;
+  let reasoningCache: number | null = null;
+  const localCompletion = () => {
+    if (completionCache === null) completionCache = Math.max(0, countTextTokens(options.completionText, options.model));
+    return completionCache;
+  };
+  const localReasoning = () => {
+    if (reasoningCache === null) reasoningCache = Math.max(0, countTextTokens(options.reasoningText ?? "", options.model));
+    return reasoningCache;
+  };
+
+  // prompt 侧也做记忆化，避免调用方传入未缓存的惰性函数时被重复分词
+  let promptCache: number | null = null;
+  const localPrompt = () => {
+    if (promptCache === null) promptCache = Math.max(0, options.localPromptTokens());
+    return promptCache;
+  };
 
   if (options.usage) {
-    const promptTokens = normalizeTokenCount(options.usage.prompt_tokens, options.localPromptTokens);
-    const remoteCompletionTokens = normalizeTokenCount(options.usage.completion_tokens, 0);
+    // 上游给了有效 prompt_tokens 就用上游的；非有限值时才回退到本地分词（此时才触发懒求值）
+    const remotePrompt = Number(options.usage.prompt_tokens);
+    const hasRemotePrompt = Number.isFinite(remotePrompt) && Math.round(remotePrompt) >= 0;
+    const promptTokens = hasRemotePrompt ? Math.max(0, Math.round(remotePrompt)) : localPrompt();
+    const remoteCompletionRaw = Number(options.usage.completion_tokens);
+    // 与流式侧 usage-fallback 的 positiveCount(...) > 0 口径一致：上游给 0（推理模型常见）时回退本地分词
+    const hasRemoteCompletion = Number.isFinite(remoteCompletionRaw) && Math.round(remoteCompletionRaw) > 0;
+    const remoteCompletionTokens = hasRemoteCompletion ? Math.max(0, Math.round(remoteCompletionRaw)) : 0;
     const totalTokens = Math.max(
       normalizeTokenCount(options.usage.total_tokens, promptTokens + remoteCompletionTokens),
       promptTokens + remoteCompletionTokens,
@@ -50,15 +73,16 @@ export function resolveTokenUsage(options: {
     const remoteReasoningTokens = options.usage.reasoning_tokens === undefined
       ? null
       : normalizeTokenCount(options.usage.reasoning_tokens, 0);
-    const reasoningTokens = remoteReasoningTokens ?? localReasoningTokens;
     const remoteTextTokens = options.usage.text_tokens === undefined
       ? null
       : normalizeTokenCount(options.usage.text_tokens, 0);
-    const completionTokens = remoteTextTokens ?? (localReasoningTokens > 0 && remoteReasoningTokens === null
-      ? localCompletionTokens
-      : reasoningTokens > 0
-        ? Math.max(0, remoteCompletionTokens - reasoningTokens)
-        : remoteCompletionTokens);
+    // reasoning 缺明细时才回退本地分词；completion 有上游值就以上游为准（不覆盖），
+    // 仅在上游完全没给 completion_tokens 时才用本地分词兜底
+    const reasoningTokens = remoteReasoningTokens ?? localReasoning();
+    const completionTokens = hasRemoteCompletion
+      ? remoteCompletionTokens
+      : remoteTextTokens ?? localCompletion();
+    // 本地口径仅在回退时才有意义；未计算时用 null 表示"未计算"，避免与真实的 0 混淆
     return {
       promptTokens,
       completionTokens,
@@ -69,10 +93,11 @@ export function resolveTokenUsage(options: {
       remoteTextTokens,
       remoteTotalTokens: totalTokens,
       remoteReasoningTokens,
-      localPromptTokens: options.localPromptTokens,
-      localCompletionTokens,
-      localReasoningTokens,
-      localTotalTokens,
+      // 本地口径仅在回退时才有意义；未计算时用 null 表示"未计算"（区别于真实的 0）
+      localPromptTokens: hasRemotePrompt ? null : promptTokens,
+      localCompletionTokens: completionCache,
+      localReasoningTokens: reasoningCache,
+      localTotalTokens: null,
       reasoningTokens,
       outputTpsTokens: completionTokens + reasoningTokens,
       cacheReadTokens: options.usage.cache_read_tokens === undefined
@@ -87,20 +112,23 @@ export function resolveTokenUsage(options: {
     };
   }
 
+  const localPromptTokens = localPrompt();
+  const localCompletionTokens = localCompletion();
+  const localReasoningTokens = localReasoning();
   return {
-    promptTokens: options.localPromptTokens,
+    promptTokens: localPromptTokens,
     completionTokens: localCompletionTokens,
-    totalTokens: localTotalTokens,
+    totalTokens: localPromptTokens + localCompletionTokens + localReasoningTokens,
     source: "local",
     remotePromptTokens: null,
     remoteCompletionTokens: null,
     remoteTextTokens: null,
     remoteTotalTokens: null,
     remoteReasoningTokens: null,
-    localPromptTokens: options.localPromptTokens,
+    localPromptTokens,
     localCompletionTokens,
     localReasoningTokens,
-    localTotalTokens,
+    localTotalTokens: localPromptTokens + localCompletionTokens + localReasoningTokens,
     reasoningTokens: localReasoningTokens,
     outputTpsTokens: localCompletionTokens + localReasoningTokens,
     cacheReadTokens: null,

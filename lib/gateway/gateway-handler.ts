@@ -414,7 +414,7 @@ async function runGatewayProtocolRequest(request: Request, inboundAdapter: Gatew
     // 与账务侧 resolveTokenUsage 用同一组入参，避免两边算出不同的 usage
     const streamOptions: ResponseAdapterOptions = {
       ...responseOptions,
-      streamPromptTokens: countPromptTokensForRoute(route),
+      streamPromptTokens: () => countPromptTokensForRoute(route),
       streamUsageModel: route.model.real_model,
     };
     const transformed = createTransformedStream(upstreamBody, getRouteAdapter(route), inboundAdapter, streamOptions);
@@ -530,7 +530,7 @@ async function runGatewayProtocolRequest(request: Request, inboundAdapter: Gatew
       channelQuotaHeaders = {};
       appendChannelQuotaHeaders(channelQuotaHeaders, cq.quota);
     }
-    const localPromptTokens = countPromptTokensForRoute(route);
+    const localPromptTokens = () => countPromptTokensForRoute(route);
     const upstreamBody = adaptRequestBodyForRoute(route);
 
     return createQueuedUpstreamResponse({
@@ -579,7 +579,7 @@ async function runGatewayProtocolRequest(request: Request, inboundAdapter: Gatew
     channelQuotaHeaders = {};
     appendChannelQuotaHeaders(channelQuotaHeaders, cq.quota);
   }
-  const localPromptTokens = countPromptTokensForRoute(route);
+  const localPromptTokens = () => countPromptTokensForRoute(route);
 
   if (stream) {
     if (upstream.status >= 400) {
@@ -595,9 +595,9 @@ async function runGatewayProtocolRequest(request: Request, inboundAdapter: Gatew
         stream: true,
         status_code: upstream.status,
         estimated_tokens: estimatedTokens,
-        prompt_tokens: localPromptTokens,
+        prompt_tokens: localPromptTokens(),
         completion_tokens: 0,
-        total_tokens: localPromptTokens,
+        total_tokens: localPromptTokens(),
         latency_ms: Date.now() - startedAt,
         first_token_latency_ms: null,
         output_tps: null,
@@ -633,9 +633,9 @@ async function runGatewayProtocolRequest(request: Request, inboundAdapter: Gatew
           stream: true,
           status_code: upstream.status,
           estimated_tokens: estimatedTokens,
-          prompt_tokens: localPromptTokens,
+          prompt_tokens: localPromptTokens(),
           completion_tokens: 0,
-          total_tokens: localPromptTokens,
+          total_tokens: localPromptTokens(),
           latency_ms: Date.now() - startedAt,
           first_token_latency_ms: null,
           output_tps: null,
@@ -806,9 +806,9 @@ async function runGatewayProtocolRequest(request: Request, inboundAdapter: Gatew
       stream: false,
       status_code: upstream.status,
       estimated_tokens: estimatedTokens,
-      prompt_tokens: localPromptTokens,
+      prompt_tokens: localPromptTokens(),
       completion_tokens: 0,
-      total_tokens: localPromptTokens,
+      total_tokens: localPromptTokens(),
       latency_ms: Date.now() - startedAt,
       first_token_latency_ms: null,
       output_tps: null,

@@ -25,7 +25,7 @@ type QueuedResponseOptions = {
   stream: boolean;
   startedAt: number;
   estimatedTokens: number;
-  localPromptTokens: number;
+  localPromptTokens: () => number;
   upstreamBody: Record<string, unknown>;
   clientIp: string | null;
   clientUserAgent: string | null;
@@ -131,9 +131,9 @@ export function createQueuedUpstreamResponse({
                 stream: true,
                 status_code: upstream.status,
                 estimated_tokens: estimatedTokens,
-                prompt_tokens: localPromptTokens,
+                prompt_tokens: localPromptTokens(),
                 completion_tokens: 0,
-                total_tokens: localPromptTokens,
+                total_tokens: localPromptTokens(),
                 latency_ms: Date.now() - startedAt,
                 first_token_latency_ms: null,
                 output_tps: null,
@@ -283,9 +283,9 @@ export function createQueuedUpstreamResponse({
               stream: true,
               status_code: failStatus,
               estimated_tokens: estimatedTokens,
-              prompt_tokens: localPromptTokens,
+              prompt_tokens: localPromptTokens(),
               completion_tokens: 0,
-              total_tokens: localPromptTokens,
+              total_tokens: localPromptTokens(),
               latency_ms: Date.now() - startedAt,
               first_token_latency_ms: null,
               output_tps: null,
@@ -357,9 +357,9 @@ export function createQueuedUpstreamResponse({
               stream: false,
               status_code: upstream.status,
               estimated_tokens: estimatedTokens,
-              prompt_tokens: localPromptTokens,
+              prompt_tokens: localPromptTokens(),
               completion_tokens: 0,
-              total_tokens: localPromptTokens,
+              total_tokens: localPromptTokens(),
               latency_ms: Date.now() - startedAt,
               output_tps: null,
               route_attempts: Math.max(1, attemptedChannels.length),
@@ -434,9 +434,9 @@ export function createQueuedUpstreamResponse({
             stream: false,
             status_code: failStatus,
             estimated_tokens: estimatedTokens,
-            prompt_tokens: localPromptTokens,
+            prompt_tokens: localPromptTokens(),
             completion_tokens: 0,
-            total_tokens: localPromptTokens,
+            total_tokens: localPromptTokens(),
             latency_ms: Date.now() - startedAt,
             output_tps: null,
             route_attempts: Math.max(1, attemptedChannels.length),

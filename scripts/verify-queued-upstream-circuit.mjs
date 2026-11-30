@@ -77,7 +77,7 @@ async function drive({ route, upstreamStatus = 400, stream = true }) {
     stream,
     startedAt: Date.now(),
     estimatedTokens: 1,
-    localPromptTokens: 1,
+    localPromptTokens: () => 1,
     upstreamBody: { model: "target", messages: [] },
     clientIp: "127.0.0.1",
     clientUserAgent: null,

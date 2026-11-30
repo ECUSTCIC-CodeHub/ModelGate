@@ -2,11 +2,13 @@ import { countTextTokens } from "@/lib/gateway/tokenizer";
 import type { StreamUsage } from "@/lib/gateway/protocol-adapters/streaming/common";
 
 export type StreamUsageFallbackOptions = {
-  promptTokens?: number;
+  // 懒求值：仅在上游未返回 prompt_tokens 时才调用，避免每请求同步预分词
+  promptTokens?: () => number;
   model?: string | null;
 };
 
 export type StreamUsageFallback = {
+  // 懒求值：首次读取时才分词（上游未返回 prompt_tokens 的兜底场景）
   readonly localPromptTokens: number;
   observeText(text: string): void;
   observeReasoning(text: string): void;
@@ -30,14 +32,23 @@ function positiveCount(value: unknown) {
 // 明细里给出 text_tokens 与 reasoning_tokens。账务侧 resolveTokenUsage 未改动，其
 // completion_tokens 只算可见正文、推理单独计入 total 与 output_tps，两边差异仅在这一点。
 export function createStreamUsageFallback(options?: StreamUsageFallbackOptions): StreamUsageFallback {
-  const localPromptTokens = positiveCount(options?.promptTokens);
   const configuredModel = typeof options?.model === "string" ? options.model : "";
   let text = "";
   let reasoning = "";
   let toolCall = "";
+  // 懒求值 + 记忆化：仅在上游未返回 prompt_tokens 时才真正分词一次
+  let localPromptCache: number | null = null;
+  const getLocalPromptTokens = () => {
+    if (localPromptCache === null) {
+      localPromptCache = positiveCount(options?.promptTokens ? options.promptTokens() : 0);
+    }
+    return localPromptCache;
+  };
 
   return {
-    localPromptTokens,
+    get localPromptTokens() {
+      return getLocalPromptTokens();
+    },
     observeText(value) {
       text += value;
     },
@@ -56,7 +67,7 @@ export function createStreamUsageFallback(options?: StreamUsageFallbackOptions):
     complete(remote, fallbackModel) {
       const model = configuredModel || (typeof fallbackModel === "string" ? fallbackModel : "");
       const remotePromptTokens = positiveCount(remote?.prompt_tokens);
-      const promptTokens = remotePromptTokens > 0 ? remotePromptTokens : localPromptTokens;
+      const promptTokens = remotePromptTokens > 0 ? remotePromptTokens : getLocalPromptTokens();
       const remoteCompletionTokens = positiveCount(remote?.completion_tokens);
       const cacheFields = {
         ...(remote?.cache_read_tokens !== undefined ? { cache_read_tokens: remote.cache_read_tokens } : {}),

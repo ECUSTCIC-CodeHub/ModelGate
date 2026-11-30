@@ -20,9 +20,8 @@ export function encodeChatCompletionsStream(events: ReadableStream<IntermediateS
   const toolCalls = new Map<number, { id: string; name: string }>();
   const emittedToolCalls = new Set<number>();
   const includeUsage = options?.includeUsage === true;
-  const promptTokens = options?.streamPromptTokens ?? 0;
   // 客户端 SSE 的 usage 兜底与账务侧共用同一分词器与 real_model，不再用字符数/4 的启发式
-  const meter = createStreamUsageFallback({ promptTokens, model: options?.streamUsageModel });
+  const meter = createStreamUsageFallback({ promptTokens: options?.streamPromptTokens, model: options?.streamUsageModel });
 
   const chatUsage = (u: StreamUsage) => {
     const completionDetails =

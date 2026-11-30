@@ -75,7 +75,8 @@ export type ResponseAdapterOptions = {
   thinkingEnabled?: boolean;
   requestedModel?: string;
   includeUsage?: boolean;
-  streamPromptTokens?: number;
+  // 懒求值：仅在上游未返回 prompt_tokens、需要本地兜底时才真正分词
+  streamPromptTokens?: () => number;
   // 本地分词兜底要按实际命中的上游模型选择编码族，别名（requestedModel）会落到错误的词表
   streamUsageModel?: string;
 };

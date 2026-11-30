@@ -1740,7 +1740,7 @@ test("Anthropic 流 message_delta 在上游缺 usage 时用本地分词兜底", 
     chatNoUsageUpstream(text),
     chatCompletionsGatewayAdapter,
     anthropicGatewayAdapter,
-    { streamPromptTokens: 17, streamUsageModel: "gpt-4o" },
+    { streamPromptTokens: () => 17, streamUsageModel: "gpt-4o" },
   );
   const output = await collectStream(result.stream);
   const expected = countTextTokens(text, "gpt-4o");
@@ -1783,7 +1783,7 @@ test("Chat 流 usage 用分词器兜底而不是字符数/4", async () => {
     chatNoUsageUpstream(text),
     chatCompletionsGatewayAdapter,
     chatCompletionsGatewayAdapter,
-    { includeUsage: true, streamPromptTokens: 5, streamUsageModel: "gpt-4o" },
+    { includeUsage: true, streamPromptTokens: () => 5, streamUsageModel: "gpt-4o" },
   );
   const output = await collectStream(result.stream);
   const expected = countTextTokens(text, "gpt-4o");
@@ -1810,7 +1810,7 @@ test("纯工具调用时 Anthropic 流 usage 仍有输出 Token", async () => {
   });
 
   const result = createTransformedStream(upstream, chatCompletionsGatewayAdapter, anthropicGatewayAdapter, {
-    streamPromptTokens: 9,
+    streamPromptTokens: () => 9,
     streamUsageModel: "gpt-4o",
   });
   const output = await collectStream(result.stream);
@@ -1839,7 +1839,7 @@ test("Chat 流上游给了 usage 时优先使用上游值", async () => {
 
   const result = createTransformedStream(upstream, chatCompletionsGatewayAdapter, chatCompletionsGatewayAdapter, {
     includeUsage: true,
-    streamPromptTokens: 5,
+    streamPromptTokens: () => 5,
     streamUsageModel: "gpt-4o",
   });
   const output = await collectStream(result.stream);
@@ -1854,7 +1854,7 @@ test("Responses 流上游缺 usage 时用本地分词兜底", async () => {
     chatNoUsageUpstream(text),
     chatCompletionsGatewayAdapter,
     responsesGatewayAdapter,
-    { streamPromptTokens: 17, streamUsageModel: "gpt-4o" },
+    { streamPromptTokens: () => 17, streamUsageModel: "gpt-4o" },
   );
   const output = await collectStream(result.stream);
   const expected = countTextTokens(text, "gpt-4o");
@@ -1876,7 +1876,7 @@ test("Responses 流上游给了 usage 时优先使用上游值", async () => {
   ]);
 
   const result = createTransformedStream(upstream, responsesGatewayAdapter, responsesGatewayAdapter, {
-    streamPromptTokens: 5,
+    streamPromptTokens: () => 5,
     streamUsageModel: "gpt-4o",
   });
   const output = await collectStream(result.stream);
@@ -1900,7 +1900,7 @@ test("纯工具调用时 Responses 流 usage 仍有输出 Token", async () => {
   });
 
   const result = createTransformedStream(upstream, chatCompletionsGatewayAdapter, responsesGatewayAdapter, {
-    streamPromptTokens: 9,
+    streamPromptTokens: () => 9,
     streamUsageModel: "gpt-4o",
   });
   const output = await collectStream(result.stream);
@@ -1992,7 +1992,7 @@ test("Responses 上游只在 added 给参数且没有参数事件时，参数不
 test("Responses 上游重放参数时客户端 usage 不因重复参数翻倍", async () => {
   const upstream = responsesToolUpstream({ addedArguments: TOOL_CALL_ARGS, deltas: [TOOL_CALL_ARGS], doneArguments: TOOL_CALL_ARGS });
   const result = createTransformedStream(upstream, responsesGatewayAdapter, anthropicGatewayAdapter, {
-    streamPromptTokens: 9,
+    streamPromptTokens: () => 9,
     streamUsageModel: "gpt-4o",
   });
   const output = await collectStream(result.stream);
@@ -2106,7 +2106,7 @@ test("Responses 上游重放参数时 Chat 出口 usage 也不翻倍", async () 
   const upstream = responsesToolUpstream({ addedArguments: TOOL_CALL_ARGS, deltas: [TOOL_CALL_ARGS], doneArguments: TOOL_CALL_ARGS });
   const result = createTransformedStream(upstream, responsesGatewayAdapter, chatCompletionsGatewayAdapter, {
     includeUsage: true,
-    streamPromptTokens: 9,
+    streamPromptTokens: () => 9,
     streamUsageModel: "gpt-4o",
   });
   const output = await collectStream(result.stream);
