@@ -28,19 +28,53 @@ export function previewableKindOf(lang: string): PreviewableKind | null {
   return KIND_ALIASES[lang.trim().toLowerCase()] ?? null;
 }
 
+function svgPreview(source: string) {
+  if (typeof document === "undefined") return null;
+  const template = document.createElement("template");
+  template.innerHTML = source;
+  const root = template.content.firstElementChild;
+  if (!(root instanceof SVGSVGElement)) return null;
+
+  const dimension = (name: "width" | "height") => {
+    const quarterMillimeters = root.getAttribute(name)?.trim().match(/^([+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)q$/i);
+    if (quarterMillimeters) {
+      const pixels = Number(quarterMillimeters[1]) * 96 / 101.6;
+      return Number.isFinite(pixels) && pixels > 0 ? pixels : null;
+    }
+    const length = root[name].baseVal;
+    const unit = length.unitType;
+    if (unit !== SVGLength.SVG_LENGTHTYPE_NUMBER &&
+        (unit < SVGLength.SVG_LENGTHTYPE_PX || unit > SVGLength.SVG_LENGTHTYPE_PC)) return null;
+    return Number.isFinite(length.value) && length.value > 0 ? length.value : null;
+  };
+  const width = dimension("width");
+  const height = dimension("height");
+  const viewBox = root.getAttribute("viewBox")?.trim().split(/[\s,]+/).map(Number);
+  const hasViewBox = viewBox?.length === 4 && viewBox.every(Number.isFinite) && viewBox[2] > 0 && viewBox[3] > 0;
+  const canvasWidth = width ?? (hasViewBox ? viewBox[2] : 300);
+  const canvasHeight = height ?? (hasViewBox ? viewBox[3] : 150);
+  if (!hasViewBox) {
+    if (!root.hasAttribute("width") || root.width.baseVal.unitType === SVGLength.SVG_LENGTHTYPE_PERCENTAGE) {
+      root.setAttribute("width", String(canvasWidth));
+    }
+    if (!root.hasAttribute("height") || root.height.baseVal.unitType === SVGLength.SVG_LENGTHTYPE_PERCENTAGE) {
+      root.setAttribute("height", String(canvasHeight));
+    }
+  }
+  const aspectRatio = width && height ? width / height : hasViewBox ? viewBox[2] / viewBox[3] : canvasWidth / canvasHeight;
+  const markup = new XMLSerializer().serializeToString(root);
+  return { aspectRatio, url: `data:image/svg+xml,${encodeURIComponent(markup.toWellFormed())}` };
+}
+
 // SVG 与 HTML 一律塞进 sandbox="" 的 iframe：脚本不能执行、同源访问被切断，
 // 模型写的 <style> 也只作用于它自己的文档，不会把操练场页面改坏。
 // 唯一的残留面是子资源加载，所以再补一条 CSP：只放行 data: 图片与内联样式。
-function buildPreviewDocument(kind: "svg" | "html", source: string) {
-  const body =
-    kind === "svg"
-      ? `<div class="stage">${source}</div>`
-      : source;
+function buildPreviewDocument(body: string, svg: boolean) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><style>
 :root { color-scheme: light dark; }
 html, body { margin: 0; }
 body { padding: 12px; font: 14px/1.7 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif; background: transparent; }
-.stage { display: flex; justify-content: center; align-items: flex-start; }
+${svg ? "html, body { height: 100%; } body { box-sizing: border-box; } img { display: block; width: 100%; height: 100%; object-fit: contain; }" : ""}
 </style></head><body>${body}</body></html>`;
 }
 
@@ -74,6 +108,8 @@ export function PreviewableBlock({
     );
   }
 
+  const svg = kind === "svg" && mode === "preview" ? svgPreview(source) : null;
+
   return (
     <div className="overflow-hidden rounded-md border border-[var(--color-border)] bg-[var(--color-surface)]">
       <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-hover)] px-2 py-1">
@@ -86,12 +122,15 @@ export function PreviewableBlock({
         </pre>
       ) : kind === "markdown" ? (
         <MarkdownPreview source={source} />
+      ) : kind === "svg" && !svg ? (
+        <p className="px-3 py-2 text-sm text-[var(--color-foreground-muted)]">无法预览 SVG，请检查源码。</p>
       ) : (
         <iframe
           title={`${KIND_LABEL[kind]} 预览`}
           sandbox=""
-          srcDoc={buildPreviewDocument(kind, source)}
-          className="h-[24rem] w-full resize-y border-0 bg-transparent"
+          srcDoc={buildPreviewDocument(svg ? `<img src="${svg.url}" alt="SVG 预览">` : source, svg !== null)}
+          className={cn("block w-full border-0 bg-transparent", svg ? "min-h-16 max-h-[80vh]" : "h-[24rem] resize-y")}
+          style={svg ? { aspectRatio: String(svg.aspectRatio) } : undefined}
         />
       )}
     </div>
