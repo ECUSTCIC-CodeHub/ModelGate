@@ -230,7 +230,7 @@ export function usePlayground() {
       return;
     }
     if (images.length >= 6) {
-      setNotice({ tone: "warning", message: "一次最多附带 6 张图片。" });
+      setNotice({ tone: "warning", message: "每条消息最多附带 6 张图片。" });
       return;
     }
     if (images.some((item) => item === trimmed)) {
@@ -299,9 +299,6 @@ export function usePlayground() {
     };
 
     const base = userMessage ? [...messages, userMessage] : history;
-    // 重试要沿用那条用户消息自己的附图，而不是当前输入框里还挂着的图
-    const lastUser = [...base].reverse().find((message) => message.role === "user") ?? null;
-    const attachedImages = userMessage ? userMessage.images : lastUser?.images ?? [];
     const assistantId = newId();
     const assistant: PlaygroundMessage = {
       id: assistantId,
@@ -349,8 +346,7 @@ export function usePlayground() {
           key: currentKey.key,
 
           config: { ...config, protocol: config.protocol },
-          messages: base.map((message) => ({ role: message.role, content: message.content })),
-          images: attachedImages,
+          messages: base.map((message) => ({ role: message.role, content: message.content, images: message.images })),
           stream: config.stream,
         },
         {

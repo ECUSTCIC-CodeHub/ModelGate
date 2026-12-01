@@ -50,14 +50,20 @@ export default function PlaygroundPage() {
 
   // 预览直接用真正拼请求体那套函数，界面和发出去的字节才不会各说各的
   const requestPreview = useMemo(() => {
+    if (!requestOpen) return "";
+    if (running) return "（请求进行中，完成后更新预览）";
     const history = messages
-      .filter((message) => !(message.role === "assistant" && message.status === "streaming"))
-      .filter((message) => message.content.trim() !== "")
-      .map((message) => ({ role: message.role, content: message.content }));
-    if (history.length === 0) return "（还没有可发送的消息）";
-    const request = buildPlaygroundRequest(config, history, images);
+      .filter((message) => message.content.trim() !== "" || message.images.length > 0)
+      .map((message) => ({ role: message.role, content: message.content, images: message.images }));
+    const prompt = draft.trim();
+    const requestHistory = [
+      ...history,
+      ...(prompt ? [{ role: "user" as const, content: prompt, images }] : []),
+    ];
+    if (requestHistory.length === 0) return "（还没有可发送的消息）";
+    const request = buildPlaygroundRequest(config, requestHistory);
     return `${request.url}\n${JSON.stringify(request.body, null, 2)}`;
-  }, [config, messages, images]);
+  }, [requestOpen, running, config, messages, images, draft]);
 
   function pasteImage(file: File) {
     if (file.size > 3 * 1024 * 1024) {

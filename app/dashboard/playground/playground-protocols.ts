@@ -61,16 +61,21 @@ function baseParams(config: PlaygroundConfig) {
   return params;
 }
 
-// 历史消息一律转纯文本，图片只附加到「本轮」：
-// 若每轮都重发旧图，配额会凭空翻倍，而且多数上游只接受最后一条消息带图。
-function toChatMessages(messages: Pick<PlaygroundMessage, "role" | "content">[], config: PlaygroundConfig) {
+// 每条用户消息携带自己的图片，避免后续请求丢失视觉上下文。
+function toChatMessages(messages: Pick<PlaygroundMessage, "role" | "content" | "images">[], config: PlaygroundConfig) {
   const rows: Array<{ role: string; content: string | ChatPart[] }> = [];
   const system = config.systemPrompt.trim();
   if (system) rows.push({ role: "system", content: system });
   for (const message of messages) {
     const content = message.content.trim();
-    if (!content) continue;
-    rows.push({ role: message.role, content });
+    const images = message.role === "user" ? message.images : [];
+    if (images.length > 0) {
+      const parts: ChatPart[] = content ? [{ type: "text", text: content }] : [];
+      for (const image of images) parts.push({ type: "image_url", image_url: { url: image } });
+      rows.push({ role: message.role, content: parts });
+    } else if (content) {
+      rows.push({ role: message.role, content });
+    }
   }
   return rows;
 }
@@ -91,8 +96,7 @@ function toAnthropicParts(content: string, images: string[]) {
 
 export function buildPlaygroundRequest(
   config: PlaygroundConfig,
-  messages: Pick<PlaygroundMessage, "role" | "content">[],
-  images: string[],
+  messages: Pick<PlaygroundMessage, "role" | "content" | "images">[],
 ): PlaygroundRequest {
   const url = PLAYGROUND_ENDPOINT[config.protocol];
   const params = baseParams(config);
@@ -103,14 +107,6 @@ export function buildPlaygroundRequest(
 
   if (config.protocol === "chat_completions") {
     const history = toChatMessages(messages, config);
-    if (images.length > 0) {
-      const lastUser = history[history.length - 1];
-      if (lastUser && lastUser.role === "user") {
-        const parts: ChatPart[] = [{ type: "text", text: lastUser.content as string }];
-        for (const image of images) parts.push({ type: "image_url", image_url: { url: image } });
-        lastUser.content = parts;
-      }
-    }
     // 流式下 token 用量要显式索取：OpenAI 协议只在 stream_options.include_usage 时
     // 于最后一个 chunk 带上 usage，否则界面上「入/出」永远是空的。
     const body: Record<string, unknown> = {
@@ -125,22 +121,17 @@ export function buildPlaygroundRequest(
   }
 
   if (config.protocol === "responses") {
-    const history = toChatMessages(messages, config);
     const input: Array<Record<string, unknown>> = [];
-    let instructions = "";
-    for (const row of history) {
-      if (row.role === "system") {
-        instructions = String(row.content);
-        continue;
-      }
-      input.push({ type: "message", role: row.role, content: row.content });
-    }
-    if (images.length > 0) {
-      const lastItem = input[input.length - 1];
-      if (lastItem && lastItem.role === "user") {
-        const parts: Array<Record<string, unknown>> = [{ type: "input_text", text: String(lastItem.content) }];
+    const instructions = config.systemPrompt.trim();
+    for (const message of messages) {
+      const content = message.content.trim();
+      const images = message.role === "user" ? message.images : [];
+      if (images.length > 0) {
+        const parts: Array<Record<string, unknown>> = content ? [{ type: "input_text", text: content }] : [];
         for (const image of images) parts.push({ type: "input_image", image_url: image });
-        lastItem.content = parts;
+        input.push({ type: "message", role: message.role, content: parts });
+      } else if (content) {
+        input.push({ type: "message", role: message.role, content });
       }
     }
     // baseParams 已按协议过滤掉该协议不生效的字段，这里不再单独判断
@@ -156,14 +147,13 @@ export function buildPlaygroundRequest(
     return { url, body };
   }
 
-  const lastIndex = messages.length - 1;
   const history: Array<Record<string, unknown>> = [];
-  for (let index = 0; index <= lastIndex; index++) {
-    const message = messages[index];
-    if (!message.content.trim()) continue;
+  for (const message of messages) {
+    const images = message.role === "user" ? message.images : [];
+    if (!message.content.trim() && images.length === 0) continue;
     history.push({
       role: message.role,
-      content: index === lastIndex && message.role === "user" && images.length > 0
+      content: images.length > 0
         ? toAnthropicParts(message.content, images)
         : message.content,
     });

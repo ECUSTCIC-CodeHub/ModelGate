@@ -21,7 +21,7 @@ export function PlaygroundImagesField({
     <div className="space-y-2">
       <div className="flex items-center justify-between">
         <p className="text-xs font-medium text-[var(--color-foreground-muted)]">
-          附图 <span className="text-[var(--color-foreground-subtle)]">（仅本轮，最多 6 张）</span>
+          附图 <span className="text-[var(--color-foreground-subtle)]">（每条消息最多 6 张）</span>
         </p>
         {images.length > 0 ? (
           <Button variant="ghost" size="sm" className="h-6 px-1.5 text-xs" onClick={onClear} disabled={disabled}>

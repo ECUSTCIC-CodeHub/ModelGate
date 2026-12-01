@@ -24,8 +24,7 @@ export type PlaygroundRunResult = {
 export type PlaygroundRunParams = {
   key: string;
   config: PlaygroundConfig;
-  messages: Pick<PlaygroundMessage, "role" | "content">[];
-  images: string[];
+  messages: Pick<PlaygroundMessage, "role" | "content" | "images">[];
   stream: boolean;
 };
 
@@ -78,7 +77,7 @@ async function readErrorDetail(response: Response) {
 // SSE 流只按 data: 行解析：三种协议的负载里都自带 type，event: 行忽略。
 // 多行 data 按 SSE 规范拼成一行，否则跨行的 JSON 每一行都会解析失败。
 export async function runPlayground(params: PlaygroundRunParams, handlers: PlaygroundRunHandlers): Promise<PlaygroundRunResult> {
-  const request = buildPlaygroundRequest(params.config, params.messages, params.images);
+  const request = buildPlaygroundRequest(params.config, params.messages);
   const startedAt = performance.now();
   let firstTokenMs: number | null = null;
   let text = "";
